@@ -603,7 +603,12 @@ class TestCcCommands:
         client.set_ws("config/entity_registry/get", {"device_id": "dev-9"})
         zwave_core.invoke_cc_api(client, "dev-9", 112, "get")
         payload = client.ws_calls[-1]["payload"]
-        assert payload == {"device_id": "dev-9", "command_class": 112, "method_name": "get", "parameters": []}
+        assert payload == {
+            "device_id": "dev-9",
+            "command_class": 112,
+            "method_name": "get",
+            "parameters": [],
+        }
 
     def test_invoke_cc_api_full(self, client):
         zwave_core.invoke_cc_api(
@@ -654,7 +659,9 @@ class TestRawConfigParameter:
 
     def test_set_rejects_bad_format_names(self, client):
         with pytest.raises(ValueError, match="value_format"):
-            zwave_core.set_raw_config_parameter(client, "dev-9", 7, 1, value_size=1, value_format="hex")
+            zwave_core.set_raw_config_parameter(
+                client, "dev-9", 7, 1, value_size=1, value_format="hex"
+            )
 
     def test_set_rejects_bad_size(self, client):
         for size in (0, 5, 1.5, "1", True):
@@ -696,3 +703,169 @@ class TestFirmware:
         client.set_ws("zwave_js/abort_firmware_update", None)
         out = zwave_core.abort_firmware_update(client, "dev-2")
         assert out["result"] == "ok"
+
+
+# ── live monitoring: subscribe_* ────────────────────────────────────────────
+
+from .conftest import SubscribingFakeClient
+
+SUBSCRIBE_CASES = [
+    ("subscribe_node_status", "zwave_js/subscribe_node_status"),
+    ("subscribe_node_statistics", "zwave_js/subscribe_node_statistics"),
+    ("subscribe_firmware_update_status", "zwave_js/subscribe_firmware_update_status"),
+    ("subscribe_controller_statistics", "zwave_js/subscribe_controller_statistics"),
+    ("subscribe_rebuild_routes_progress", "zwave_js/subscribe_rebuild_routes_progress"),
+    ("subscribe_log_updates", "zwave_js/subscribe_log_updates"),
+    ("subscribe_s2_inclusion", "zwave_js/subscribe_s2_inclusion"),
+]
+
+
+class _AbsentSubscribeClient(SubscribingFakeClient):
+    """ws_subscribe raises the absent-integration error the real client gives."""
+
+    def ws_subscribe(self, msg_type, payload, on_message=None, stop_event=None, **kwargs):
+        raise HomeAssistantError("Unknown command", code="unknown_command")
+
+
+class _OtherSubscribeErrorClient(SubscribingFakeClient):
+    """ws_subscribe raises a NON-absence error that must not be rewritten."""
+
+    def ws_subscribe(self, msg_type, payload, on_message=None, stop_event=None, **kwargs):
+        raise HomeAssistantError("boom", code="unauthorized")
+
+
+@pytest.fixture
+def sub_client():
+    return SubscribingFakeClient()
+
+
+class TestSubscribeNodeScope:
+    """The node-scoped subscriptions: device_id payload, entity-id resolution."""
+
+    @pytest.mark.parametrize("fn_name,ws_type", SUBSCRIBE_CASES[:3])
+    def test_device_id_payload_and_stream(self, sub_client, fn_name, ws_type):
+        got = []
+        events = [{"event": "e1"}, {"event": "e2"}]
+        sub_client.queue_events(*events)
+        getattr(zwave_core, fn_name)(sub_client, "dev-1", on_event=got.append, max_events=10)
+        assert sub_client.subscribe_calls[-1] == (ws_type, {"device_id": "dev-1"})
+        assert got == events
+
+    def test_entity_id_resolves_through_the_registry(self, sub_client):
+        got = []
+        sub_client.set_ws("config/entity_registry/get", {"device_id": "dev-9"})
+        zwave_core.subscribe_node_status(
+            sub_client, "switch.lamp", on_event=got.append, max_events=1
+        )
+        assert sub_client.subscribe_calls[-1] == (
+            "zwave_js/subscribe_node_status",
+            {"device_id": "dev-9"},
+        )
+        # the resolution read actually happened
+        assert sub_client.ws_calls[-1]["type"] == "config/entity_registry/get"
+
+    def test_blank_ident_is_refused_before_the_wire(self, sub_client):
+        with pytest.raises(ValueError, match="required"):
+            zwave_core.subscribe_node_status(sub_client, "  ", on_event=list.append, max_events=1)
+
+
+class TestSubscribeEntryScope:
+    """The entry-scoped subscriptions: entry_id payload, entry_id required."""
+
+    @pytest.mark.parametrize("fn_name,ws_type", SUBSCRIBE_CASES[3:])
+    def test_entry_id_payload(self, sub_client, fn_name, ws_type):
+        got = []
+        sub_client.queue_events({"event": "log message"})
+        getattr(zwave_core, fn_name)(sub_client, "e1", on_event=got.append, max_events=10)
+        assert sub_client.subscribe_calls[-1] == (ws_type, {"entry_id": "e1"})
+        assert got == [{"event": "log message"}]
+
+    @pytest.mark.parametrize("fn_name,ws_type", SUBSCRIBE_CASES[3:])
+    def test_missing_entry_id_is_refused_before_the_wire(self, sub_client, fn_name, ws_type):
+        with pytest.raises(ValueError, match="entry_id"):
+            getattr(zwave_core, fn_name)(sub_client, "  ", on_event=list.append, max_events=1)
+
+
+class TestSubscribeLifetime:
+    """The state_stream lifetime contract, applied to the zwave subscriptions."""
+
+    def test_neither_stop_nor_max_events_is_refused(self, sub_client):
+        with pytest.raises(ValueError, match="stop_event or max_events"):
+            zwave_core.subscribe_node_status(sub_client, "dev-1", on_event=list.append)
+
+    def test_stop_event_only_is_accepted_and_not_owned(self, sub_client):
+        stop = __import__("threading").Event()
+        sub_client.queue_events({"event": "x"}, {"event": "y"})
+        got = []
+        zwave_core.subscribe_controller_statistics(
+            sub_client, "e1", on_event=got.append, stop_event=stop
+        )
+        # caller-supplied event → every queued event is delivered, no trim
+        assert len(got) == 2
+
+    def test_max_events_runs_to_the_count_and_sets_the_stop(self, sub_client):
+        got = []
+        sub_client.queue_events({"event": "1"}, {"event": "2"}, {"event": "3"})
+        zwave_core.subscribe_node_statistics(sub_client, "dev-1", on_event=got.append, max_events=2)
+        # max_events trims the stream: the third queued event is not delivered
+        assert len(got) == 2
+
+    def test_non_callable_callback_is_refused(self, sub_client):
+        with pytest.raises(ValueError, match="callable"):
+            zwave_core.subscribe_node_status(sub_client, "dev-1", on_event="nope", max_events=1)
+
+
+class TestSubscribeAbsenceGuard:
+    def test_unknown_command_becomes_the_note(self):
+        got = []
+        with pytest.raises(HomeAssistantError, match="no Z-Wave controller"):
+            zwave_core.subscribe_node_status(
+                _AbsentSubscribeClient(), "dev-1", on_event=got.append, max_events=1
+            )
+
+    def test_unknown_command_on_entry_scoped_too(self):
+        with pytest.raises(HomeAssistantError, match="no Z-Wave controller"):
+            zwave_core.subscribe_log_updates(
+                _AbsentSubscribeClient(), "e1", on_event=list.append, max_events=1
+            )
+
+
+class TestRebuildWithLiveProgress:
+    """Workflow: start a rebuild, then watch its progress — two commands,
+    one entry. The pairing surface proved run-to-completion; this proves the
+    subscription composes with the entry-scoped lifecycle commands."""
+
+    def test_begin_rebuild_then_watch_progress(self, sub_client):
+        got = []
+        sub_client.queue_events(
+            {"event": "rebuild routes progress", "progress": {"done": 3, "total": 9}},
+        )
+        zwave_core.begin_rebuilding_routes(sub_client, "e1")
+        zwave_core.subscribe_rebuild_routes_progress(
+            sub_client, "e1", on_event=got.append, max_events=10
+        )
+        # the read that started the run went to a request/response command
+        assert any(c["type"] == "zwave_js/begin_rebuilding_routes" for c in sub_client.ws_calls)
+        # and the watch is a DIFFERENT wire shape — an open subscription
+        assert sub_client.subscribe_calls[-1] == (
+            "zwave_js/subscribe_rebuild_routes_progress",
+            {"entry_id": "e1"},
+        )
+        assert got == [{"event": "rebuild routes progress", "progress": {"done": 3, "total": 9}}]
+
+    def test_controller_stats_and_node_stats_use_different_ids(self, sub_client):
+        """The two statistics subscriptions are scoped to different ids."""
+        zwave_core.subscribe_controller_statistics(
+            sub_client, "e1", on_event=list.append, max_events=1
+        )
+        zwave_core.subscribe_node_statistics(
+            sub_client, "dev-5", on_event=list.append, max_events=1
+        )
+        assert (sub_client.subscribe_calls[-2][0], sub_client.subscribe_calls[-2][1]) == (
+            "zwave_js/subscribe_controller_statistics",
+            {"entry_id": "e1"},
+        )
+        assert (sub_client.subscribe_calls[-1][0], sub_client.subscribe_calls[-1][1]) == (
+            "zwave_js/subscribe_node_statistics",
+            {"device_id": "dev-5"},
+        )

@@ -847,7 +847,15 @@ class HomeAssistantClient:
                 if data.get("type") == "event" and data.get("id") == sub_id:
                     on_message(data.get("event"))
                 elif data.get("type") == "result" and not data.get("success", False):
-                    raise HomeAssistantError(f"WS subscribe failed: {data.get('error')}")
+                    # Carry the machine-readable code (same as `_ws_run`) so a
+                    # core module can branch on it — e.g. the zwave absence
+                    # guard turns `unknown_command` into a named explanation
+                    # instead of leaking the raw ack failure. The str() is
+                    # unchanged; the code is additive.
+                    err = data.get("error") or {}
+                    raise HomeAssistantError(
+                        f"WS subscribe failed: {data.get('error')}", code=err.get("code")
+                    )
         finally:
             # Best-effort unsubscribe before close so the HA server isn't left
             # tracking a stale subscription id. Ignore failures — the socket

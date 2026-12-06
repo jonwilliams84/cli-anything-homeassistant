@@ -19517,6 +19517,92 @@ def zwave_fw_abort(ctx, ident):
     emit(ctx, zwave_core.abort_firmware_update(make_client(ctx), ident))
 
 
+# ── live monitoring: open-ended websocket subscriptions ─────────────────────
+
+
+def _print_zwave_event(event):
+    """Default on_event for the `zwave watch-*` commands (one JSON per line)."""
+    click.echo(json.dumps(event, default=str))
+
+
+def _zwave_watch(ctx, core_fn, *, ident=None, entry=None, max_events):
+    """Stream a zwave_js subscription: one JSON line per event, then a summary."""
+    if ident is not None:
+        core_fn(make_client(ctx), ident, on_event=_print_zwave_event, max_events=max_events)
+    else:
+        core_fn(make_client(ctx), entry, on_event=_print_zwave_event, max_events=max_events)
+    emit(ctx, {"stopped": True, "max_events": max_events})
+
+
+@zwave.command("watch-node")
+@click.argument("ident")
+@click.option("--max-events", type=int, default=10, show_default=True)
+@click.pass_context
+def zwave_watch_node(ctx, ident, max_events):
+    """Live node-status events (WS `subscribe_node_status`)."""
+    _zwave_watch(ctx, zwave_core.subscribe_node_status, ident=ident, max_events=max_events)
+
+
+@zwave.command("watch-node-stats")
+@click.argument("ident")
+@click.option("--max-events", type=int, default=10, show_default=True)
+@click.pass_context
+def zwave_watch_node_stats(ctx, ident, max_events):
+    """Live node-statistics events (WS `subscribe_node_statistics`)."""
+    _zwave_watch(ctx, zwave_core.subscribe_node_statistics, ident=ident, max_events=max_events)
+
+
+@zwave.command("watch-fw")
+@click.argument("ident")
+@click.option("--max-events", type=int, default=50, show_default=True)
+@click.pass_context
+def zwave_watch_fw(ctx, ident, max_events):
+    """Live firmware-update progress for a node (WS `subscribe_firmware_update_status`)."""
+    _zwave_watch(
+        ctx, zwave_core.subscribe_firmware_update_status, ident=ident, max_events=max_events
+    )
+
+
+@zwave.command("watch-controller")
+@click.argument("entry_id")
+@click.option("--max-events", type=int, default=10, show_default=True)
+@click.pass_context
+def zwave_watch_controller(ctx, entry_id, max_events):
+    """Live controller statistics (WS `subscribe_controller_statistics`)."""
+    _zwave_watch(
+        ctx, zwave_core.subscribe_controller_statistics, entry=entry_id, max_events=max_events
+    )
+
+
+@zwave.command("watch-routes")
+@click.argument("entry_id")
+@click.option("--max-events", type=int, default=50, show_default=True)
+@click.pass_context
+def zwave_watch_routes(ctx, entry_id, max_events):
+    """Live route-rebuild progress (WS `subscribe_rebuild_routes_progress`)."""
+    _zwave_watch(
+        ctx, zwave_core.subscribe_rebuild_routes_progress, entry=entry_id, max_events=max_events
+    )
+
+
+@zwave.command("watch-logs")
+@click.argument("entry_id")
+@click.option("--max-events", type=int, default=50, show_default=True)
+@click.pass_context
+def zwave_watch_logs(ctx, entry_id, max_events):
+    """Live zwave-js-server log stream (WS `subscribe_log_updates`)."""
+    _zwave_watch(ctx, zwave_core.subscribe_log_updates, entry=entry_id, max_events=max_events)
+
+
+@zwave.command("watch-s2")
+@click.argument("entry_id")
+@click.option("--max-events", type=int, default=10, show_default=True)
+@click.pass_context
+def zwave_watch_s2(ctx, entry_id, max_events):
+    """Controller-initiated S2 PIN/DSK prompts (WS `subscribe_s2_inclusion`)."""
+    _zwave_watch(ctx, zwave_core.subscribe_s2_inclusion, entry=entry_id, max_events=max_events)
+
+
 # ─────────────────────────────────────────────────────────────── matter
 
 
