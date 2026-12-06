@@ -72,9 +72,17 @@ Public API
 
 from __future__ import annotations
 
-from typing import Any
+import threading
+from typing import Any, Callable
 
 from cli_anything.homeassistant.utils.homeassistant_backend import HomeAssistantError
+from cli_anything.homeassistant.core._ws_subscribe_utils import (
+    resolve_stop_event,
+    wrap_with_max_events,
+)
+from cli_anything.homeassistant.core._ws_subscribe_utils import (
+    validate_callable,
+)
 
 DOMAIN = "zwave_js"
 
@@ -1071,3 +1079,216 @@ def abort_firmware_update(client, ident: str) -> dict:
         "result": "ok",
         "note": "firmware update aborted on the controller — the device may need a power cycle",
     }
+
+
+# ── live monitoring: subscribe_* (open-ended subscriptions) ──────────────────
+
+
+def _subscribe(
+    client,
+    msg_type: str,
+    payload: dict,
+    on_event: Callable,
+    stop_event: threading.Event | None,
+    max_events: int | None,
+) -> None:
+    """One ``zwave_js/subscribe_…`` websocket subscription, with the guard.
+
+    Subscriptions are OPEN-ENDED — that is their point. The caller's
+    lifetime contract is the same one :mod:`state_stream` documents: set
+    ``stop_event`` when you want to stop, or pass ``max_events`` and let the
+    loop set it after that many events. The integration answers an absent
+    controller with ``unknown_command`` the same as every request/response
+    command here, so the guard re-raises :data:`ABSENT_NOTE` in that case,
+    BEFORE an idle socket is left waiting on a websocket that will never
+    carry Z-Wave traffic.
+    """
+    validate_callable(on_event, "on_event")
+    stop, owns_stop = resolve_stop_event(stop_event, max_events)
+    wrapper = wrap_with_max_events(on_event, stop, owns_stop, max_events)
+    try:
+        client.ws_subscribe(msg_type, payload, wrapper, stop)
+    except HomeAssistantError as exc:
+        if _is_absent(exc):
+            _raise_absent()
+        raise
+
+
+def subscribe_node_status(
+    client,
+    ident: str,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """WS ``zwave_js/subscribe_node_status`` — a node's ready/status events.
+
+    The stream pairs each Z-Wave node status transition with the node's
+    current state: ``{"event": "node status", "status": "asleep",
+    "ready": False}``. The natural companion of :func:`node_status`, which
+    reads the snapshot once — this one watches it while you are doing the
+    thing that moves it (a dead node re-joining, an interview, a wake-up).
+
+    Same lifetime contract as every ``zwave watch-*`` command: at least one
+    of ``stop_event`` / ``max_events`` must be supplied, or a ``ValueError``
+    is raised before anything hits the wire. ``ident`` may be a device id
+    or an entity id (resolved through the registry, as everywhere here).
+    """
+    _subscribe(
+        client,
+        "zwave_js/subscribe_node_status",
+        {"device_id": resolve_device_id(client, ident)},
+        on_event,
+        stop_event,
+        max_events,
+    )
+
+
+def subscribe_node_statistics(
+    client,
+    ident: str,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """WS ``zwave_js/subscribe_node_statistics`` — a node's link-quality counters.
+
+    Streams ``{"event": "statistics updated", "statistics": {…}}`` —
+    the same statistics dict :func:`network_status`/``node_status`` carry,
+    streamed as they change (commands sent/received, failed pings, RSSI).
+    """
+    _subscribe(
+        client,
+        "zwave_js/subscribe_node_statistics",
+        {"device_id": resolve_device_id(client, ident)},
+        on_event,
+        stop_event,
+        max_events,
+    )
+
+
+def subscribe_firmware_update_status(
+    client,
+    ident: str,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """WS ``zwave_js/subscribe_firmware_update_status`` — a node's OTA progress.
+
+    Streams progress events while a firmware transfer runs (the thing
+    :func:`is_node_firmware_update_in_progress` reads as a one-shot). A
+    transfer that never started just delivers nothing — budget ``max_events``
+    for a long watch: a large update produces one event per progress step.
+    """
+    _subscribe(
+        client,
+        "zwave_js/subscribe_firmware_update_status",
+        {"device_id": resolve_device_id(client, ident)},
+        on_event,
+        stop_event,
+        max_events,
+    )
+
+
+def subscribe_controller_statistics(
+    client,
+    entry_id: str,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """WS ``zwave_js/subscribe_controller_statistics`` — the controller's counters.
+
+    Streams ``{"event": "statistics updated", "statistics": {…}}`` for the
+    controller itself — the same object ``zwave status`` reports once.
+    """
+    _subscribe(
+        client,
+        "zwave_js/subscribe_controller_statistics",
+        {"entry_id": _require_entry_id(entry_id)},
+        on_event,
+        stop_event,
+        max_events,
+    )
+
+
+def subscribe_rebuild_routes_progress(
+    client,
+    entry_id: str,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """WS ``zwave_js/subscribe_rebuild_routes_progress`` — a route-rebuild run.
+
+    Streams ``{"event": "rebuild routes progress", "progress": {…}}`` while
+    :func:`begin_rebuilding_routes` (or the controller's own background
+    rebuild) walks the network. Pair the two in the CLI: start the rebuild in
+    one terminal, ``zwave watch-routes`` in another.
+    """
+    _subscribe(
+        client,
+        "zwave_js/subscribe_rebuild_routes_progress",
+        {"entry_id": _require_entry_id(entry_id)},
+        on_event,
+        stop_event,
+        max_events,
+    )
+
+
+def subscribe_log_updates(
+    client,
+    entry_id: str,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """WS ``zwave_js/subscribe_log_updates`` — the zwave-js-server log stream.
+
+    Streams ``{"event": "log message", …}`` rows from the server's own
+    logger — the raw stream behind ``zwave get-log-config`` /
+    ``zwave update-log-config``. HA stops the server-side log listener when
+    the subscription is cleaned up, so closing the CLI is enough.
+    """
+    _subscribe(
+        client,
+        "zwave_js/subscribe_log_updates",
+        {"entry_id": _require_entry_id(entry_id)},
+        on_event,
+        stop_event,
+        max_events,
+    )
+
+
+def subscribe_s2_inclusion(
+    client,
+    entry_id: str,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """WS ``zwave_js/subscribe_s2_inclusion`` — controller-initiated S2 steps.
+
+    Streams ``{"event": "validate dsk and enter pin", "dsk": …}`` when the
+    CONTROLLER itself asks the user for the printed PIN (the difference from
+    a CLI-initiated ``add-node``: that path's callbacks are answered by
+    :func:`validate_dsk_and_enter_pin` directly). Watch it in a second
+    terminal while the device is joining, then hand the PIN to
+    :func:`validate_dsk_and_enter_pin`.
+    """
+    _subscribe(
+        client,
+        "zwave_js/subscribe_s2_inclusion",
+        {"entry_id": _require_entry_id(entry_id)},
+        on_event,
+        stop_event,
+        max_events,
+    )

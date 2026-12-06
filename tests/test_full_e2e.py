@@ -75,6 +75,7 @@ CLI_BASE = _resolve_cli("cli-anything-homeassistant")
 
 # ────────────────────────────────────────────────────────── live core tests
 
+
 @pytest.fixture
 def live_client(hass_instance) -> HomeAssistantClient:
     return HomeAssistantClient(
@@ -103,7 +104,12 @@ class TestLiveSystem:
         # HA reports one of these states depending on bootstrap progress.
         # The case is normalized to uppercase in newer HA versions.
         assert cs["state"].upper() in (
-            "RUNNING", "NOT_RUNNING", "STARTING", "STOPPED", "STOPPING", "FINAL_WRITE",
+            "RUNNING",
+            "NOT_RUNNING",
+            "STARTING",
+            "STOPPED",
+            "STOPPING",
+            "FINAL_WRITE",
         )
         print(f"\n  core_state: {cs}")
 
@@ -169,7 +175,9 @@ class TestLiveServices:
     def test_call_homeassistant_check_config(self, live_client):
         # `homeassistant.check_config` exists on every install and is safe.
         result = services_core.call_service(
-            live_client, "homeassistant", "check_config",
+            live_client,
+            "homeassistant",
+            "check_config",
         )
         assert result is not None
 
@@ -297,9 +305,7 @@ class TestLiveTemplate:
 
     def test_render_state(self, live_client):
         states_core.set_state(live_client, "sensor.cli_template_test", "42")
-        out = template_core.render(
-            live_client, '{{ states("sensor.cli_template_test") }}'
-        )
+        out = template_core.render(live_client, '{{ states("sensor.cli_template_test") }}')
         assert out == "42"
 
 
@@ -336,6 +342,7 @@ class TestLiveLogbook:
 
 # ────────────────────────────────────────────────────────── subprocess CLI tests
 
+
 class TestCLISubprocess:
     """Exercise the installed `cli-anything-homeassistant` command end-to-end."""
 
@@ -349,7 +356,8 @@ class TestCLISubprocess:
     def _run(self, args, hass_instance, check=True):
         return subprocess.run(
             CLI_BASE + args,
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
             env=self._env(hass_instance),
             check=check,
             timeout=60,
@@ -388,8 +396,7 @@ class TestCLISubprocess:
 
     def test_state_set_get_via_cli(self, hass_instance):
         self._run(
-            ["state", "set", "sensor.cli_subproc_test", "99",
-             "--attr", 'unit_of_measurement="V"'],
+            ["state", "set", "sensor.cli_subproc_test", "99", "--attr", 'unit_of_measurement="V"'],
             hass_instance,
         )
         result = self._run(
@@ -402,8 +409,16 @@ class TestCLISubprocess:
 
     def test_service_call_dry_run(self, hass_instance):
         result = self._run(
-            ["--json", "service", "call", "light", "turn_on",
-             "-T", "entity_id=light.does_not_exist", "--dry-run"],
+            [
+                "--json",
+                "service",
+                "call",
+                "light",
+                "turn_on",
+                "-T",
+                "entity_id=light.does_not_exist",
+                "--dry-run",
+            ],
             hass_instance,
         )
         data = json.loads(result.stdout)
@@ -461,8 +476,14 @@ class TestCLISubprocess:
         )
         # Create a scene from the live state.
         r = self._run(
-            ["--json", "scene", "create", "cli_refine_seed",
-             "--snapshot", "input_boolean.refine_seed"],
+            [
+                "--json",
+                "scene",
+                "create",
+                "cli_refine_seed",
+                "--snapshot",
+                "input_boolean.refine_seed",
+            ],
             hass_instance,
         )
         assert r.returncode == 0, r.stderr
@@ -490,8 +511,7 @@ class TestCLISubprocess:
             hass_instance,
         )
         r = self._run(
-            ["--json", "scene", "apply",
-             "--entity", "input_boolean.refine_apply=on"],
+            ["--json", "scene", "apply", "--entity", "input_boolean.refine_apply=on"],
             hass_instance,
         )
         assert r.returncode == 0, r.stderr
@@ -501,8 +521,7 @@ class TestCLISubprocess:
     def test_search_related_entity(self, hass_instance):
         """search/related must return a dict (may be empty) for a real entity."""
         # Use the state we created earlier in the same session.
-        self._run(["state", "set", "sensor.refine_search_probe", "1"],
-                  hass_instance)
+        self._run(["state", "set", "sensor.refine_search_probe", "1"], hass_instance)
         r = self._run(
             ["--json", "search", "entity", "sensor.refine_search_probe"],
             hass_instance,
@@ -531,8 +550,7 @@ class TestCLISubprocess:
         """The refine pass added these top-level groups — they must appear in --help."""
         r = self._run(["--help"], hass_instance)
         assert r.returncode == 0
-        for grp in ("scene", "weather", "shopping-list", "todo",
-                    "lock", "alarm", "search"):
+        for grp in ("scene", "weather", "shopping-list", "todo", "lock", "alarm", "search"):
             assert grp in r.stdout, f"missing {grp!r} in --help output"
 
     # ─────────────────────── refine pass v2: voice & multi-modal (live)
@@ -541,8 +559,7 @@ class TestCLISubprocess:
         """Second refine pass added these groups — verify --help on a live boot."""
         r = self._run(["--help"], hass_instance)
         assert r.returncode == 0
-        for grp in ("camera", "device-automation", "assist-satellite",
-                    "mobile-app", "media"):
+        for grp in ("camera", "device-automation", "assist-satellite", "mobile-app", "media"):
             assert grp in r.stdout, f"missing {grp!r} in --help output"
 
     def test_media_browse_root_live(self, hass_instance):
@@ -570,8 +587,7 @@ class TestCLISubprocess:
 
     def test_assist_languages_live(self, hass_instance):
         """assist_pipeline/language/list — skip on builds that don't ship it."""
-        r = self._run(["--json", "assist", "languages"], hass_instance,
-                      check=False)
+        r = self._run(["--json", "assist", "languages"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "assist_pipeline/language/list")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -579,8 +595,7 @@ class TestCLISubprocess:
 
     def test_assist_satellites_live(self, hass_instance):
         """assist_pipeline/device/list — skip on builds that don't ship it."""
-        r = self._run(["--json", "assist", "satellites"], hass_instance,
-                      check=False)
+        r = self._run(["--json", "assist", "satellites"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "assist_pipeline/device/list")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -588,8 +603,7 @@ class TestCLISubprocess:
 
     def test_assist_agents_live(self, hass_instance):
         """conversation/agent/list — skip on builds that don't ship it."""
-        r = self._run(["--json", "assist", "agents"], hass_instance,
-                      check=False)
+        r = self._run(["--json", "assist", "agents"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "conversation/agent/list")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -608,9 +622,11 @@ class TestCLISubprocess:
         HA's own framing; this test is what turns green on an instance that
         does have a pipeline.
         """
-        r = self._run(["--json", "assist", "run", "hello",
-                       "--end-stage", "intent", "--timeout", "30"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "assist", "run", "hello", "--end-stage", "intent", "--timeout", "30"],
+            hass_instance,
+            check=False,
+        )
         self._skip_if_unknown_command(r, "assist_pipeline/run")
         if r.returncode != 0 and "pipeline-not-found" in (r.stderr or ""):
             pytest.skip("no Assist pipeline is configured on this instance")
@@ -620,19 +636,20 @@ class TestCLISubprocess:
         assert data["end_stage"] == "intent"
         assert "completed" in data
 
-    def test_assist_run_refuses_a_reversed_stage_pair_without_a_server(
-        self, hass_instance
-    ):
+    def test_assist_run_refuses_a_reversed_stage_pair_without_a_server(self, hass_instance):
         """The stage-order check is local, so it answers on ANY build."""
-        r = self._run(["--json", "assist", "run", "hi",
-                       "--start-stage", "tts", "--end-stage", "intent"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "assist", "run", "hi", "--start-stage", "tts", "--end-stage", "intent"],
+            hass_instance,
+            check=False,
+        )
         assert r.returncode != 0
         assert "comes before" in (r.stderr or "") + (r.stdout or "")
 
     def test_assist_run_refuses_stt_without_audio(self, hass_instance):
-        r = self._run(["--json", "assist", "run", "--start-stage", "stt"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "assist", "run", "--start-stage", "stt"], hass_instance, check=False
+        )
         assert r.returncode != 0
         assert "reads its input from audio" in (r.stderr or "") + (r.stdout or "")
 
@@ -651,9 +668,18 @@ class TestCLISubprocess:
             assert grp in r.stdout, f"missing {grp!r} in --help output"
         # system subgroups
         r = self._run(["system", "--help"], hass_instance)
-        for sub in ("manifest", "analytics", "app-credentials", "issue",
-                    "usb-scan", "zha-permit-join", "hardware-info",
-                    "board-info", "cpu-info", "log"):
+        for sub in (
+            "manifest",
+            "analytics",
+            "app-credentials",
+            "issue",
+            "usb-scan",
+            "zha-permit-join",
+            "hardware-info",
+            "board-info",
+            "cpu-info",
+            "log",
+        ):
             assert sub in r.stdout, f"missing system {sub!r}"
         # auth subgroups
         r = self._run(["auth", "--help"], hass_instance)
@@ -673,8 +699,7 @@ class TestCLISubprocess:
 
     def test_auth_sign_path_live(self, hass_instance):
         """`auth sign-path` returns a signed URL for a /api/... path."""
-        r = self._run(["--json", "auth", "sign-path", "/api/", "--expires", "10"],
-                      hass_instance)
+        r = self._run(["--json", "auth", "sign-path", "/api/", "--expires", "10"], hass_instance)
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
         # HA returns either {"path": "..."} or the signed URL string.
@@ -691,8 +716,7 @@ class TestCLISubprocess:
 
     def test_logger_info_ws_live(self, hass_instance):
         """`logger info-ws` returns per-component levels."""
-        r = self._run(["--json", "logger", "info-ws"], hass_instance,
-                      check=False)
+        r = self._run(["--json", "logger", "info-ws"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "logger/log_info")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -701,8 +725,7 @@ class TestCLISubprocess:
 
     def test_system_manifest_list_live(self, hass_instance):
         """`system manifest list` returns metadata for every loaded integration."""
-        r = self._run(["--json", "system", "manifest", "list"], hass_instance,
-                      check=False)
+        r = self._run(["--json", "system", "manifest", "list"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "manifest/list")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -713,10 +736,10 @@ class TestCLISubprocess:
         """`system log errors` returns the WARNING+ entries HA has logged."""
         # Inject a synthetic warning so the list is non-empty regardless of
         # whatever else has happened during the boot.
-        self._run(["system", "log", "write", "cli-refine-v3 probe",
-                   "--level", "warning"], hass_instance)
-        r = self._run(["--json", "system", "log", "errors"], hass_instance,
-                      check=False)
+        self._run(
+            ["system", "log", "write", "cli-refine-v3 probe", "--level", "warning"], hass_instance
+        )
+        r = self._run(["--json", "system", "log", "errors"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "system_log_list")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -724,8 +747,7 @@ class TestCLISubprocess:
 
     def test_system_analytics_get_live(self, hass_instance):
         """`system analytics get` returns preferences + onboarded flag."""
-        r = self._run(["--json", "system", "analytics", "get"], hass_instance,
-                      check=False)
+        r = self._run(["--json", "system", "analytics", "get"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "analytics")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -734,8 +756,7 @@ class TestCLISubprocess:
 
     def test_category_list_live(self, hass_instance):
         """`category list automation` always returns a list (may be empty)."""
-        r = self._run(["--json", "category", "list", "automation"], hass_instance,
-                      check=False)
+        r = self._run(["--json", "category", "list", "automation"], hass_instance, check=False)
         self._skip_if_unknown_command(r, "config/category_registry/list")
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
@@ -747,46 +768,113 @@ class TestCLISubprocess:
         """Refine pass v4 added 17 entity-control shortcut groups — verify --help."""
         r = self._run(["--help"], hass_instance)
         assert r.returncode == 0, r.stderr
-        for grp in ("light", "media-player", "climate", "cover", "fan",
-                    "vacuum", "humidifier", "water-heater", "valve",
-                    "lawn-mower", "siren", "remote", "number", "select",
-                    "button", "text", "notify"):
+        for grp in (
+            "light",
+            "media-player",
+            "climate",
+            "cover",
+            "fan",
+            "vacuum",
+            "humidifier",
+            "water-heater",
+            "valve",
+            "lawn-mower",
+            "siren",
+            "remote",
+            "number",
+            "select",
+            "button",
+            "text",
+            "notify",
+        ):
             assert grp in r.stdout, f"missing {grp!r} in root --help output"
 
         # Each group's own --help lists the expected key subcommands.
         expected = {
-            "light":        ("on", "off", "toggle"),
-            "media-player": ("play", "pause", "stop", "next", "previous",
-                             "volume-set", "mute", "select-source",
-                             "play-media", "shuffle", "repeat",
-                             "turn-on", "turn-off", "join", "unjoin"),
-            "climate":      ("set-temperature", "set-hvac-mode", "set-fan-mode",
-                             "set-preset", "set-humidity", "set-swing",
-                             "turn-on", "turn-off"),
-            "cover":        ("open", "close", "stop", "toggle",
-                             "set-position", "set-tilt", "open-tilt",
-                             "close-tilt", "stop-tilt"),
-            "fan":          ("turn-on", "turn-off", "toggle",
-                             "set-percentage", "set-preset", "set-direction",
-                             "oscillate", "increase", "decrease"),
-            "vacuum":       ("start", "stop", "pause", "return-to-base",
-                             "locate", "clean-spot", "set-fan-speed",
-                             "send-command"),
-            "humidifier":   ("turn-on", "turn-off", "toggle",
-                             "set-humidity", "set-mode"),
-            "water-heater": ("turn-on", "turn-off", "set-temperature",
-                             "set-operation-mode", "set-away-mode"),
-            "valve":        ("open", "close", "stop", "toggle",
-                             "set-position"),
-            "lawn-mower":   ("start", "pause", "dock"),
-            "siren":        ("on", "off", "toggle"),
-            "remote":       ("turn-on", "turn-off", "toggle",
-                             "send-command", "learn-command", "delete-command"),
-            "number":       ("set",),
-            "select":       ("set", "next", "previous", "first", "last"),
-            "button":       ("press",),
-            "text":         ("set",),
-            "notify":       ("send",),
+            "light": ("on", "off", "toggle"),
+            "media-player": (
+                "play",
+                "pause",
+                "stop",
+                "next",
+                "previous",
+                "volume-set",
+                "mute",
+                "select-source",
+                "play-media",
+                "shuffle",
+                "repeat",
+                "turn-on",
+                "turn-off",
+                "join",
+                "unjoin",
+            ),
+            "climate": (
+                "set-temperature",
+                "set-hvac-mode",
+                "set-fan-mode",
+                "set-preset",
+                "set-humidity",
+                "set-swing",
+                "turn-on",
+                "turn-off",
+            ),
+            "cover": (
+                "open",
+                "close",
+                "stop",
+                "toggle",
+                "set-position",
+                "set-tilt",
+                "open-tilt",
+                "close-tilt",
+                "stop-tilt",
+            ),
+            "fan": (
+                "turn-on",
+                "turn-off",
+                "toggle",
+                "set-percentage",
+                "set-preset",
+                "set-direction",
+                "oscillate",
+                "increase",
+                "decrease",
+            ),
+            "vacuum": (
+                "start",
+                "stop",
+                "pause",
+                "return-to-base",
+                "locate",
+                "clean-spot",
+                "set-fan-speed",
+                "send-command",
+            ),
+            "humidifier": ("turn-on", "turn-off", "toggle", "set-humidity", "set-mode"),
+            "water-heater": (
+                "turn-on",
+                "turn-off",
+                "set-temperature",
+                "set-operation-mode",
+                "set-away-mode",
+            ),
+            "valve": ("open", "close", "stop", "toggle", "set-position"),
+            "lawn-mower": ("start", "pause", "dock"),
+            "siren": ("on", "off", "toggle"),
+            "remote": (
+                "turn-on",
+                "turn-off",
+                "toggle",
+                "send-command",
+                "learn-command",
+                "delete-command",
+            ),
+            "number": ("set",),
+            "select": ("set", "next", "previous", "first", "last"),
+            "button": ("press",),
+            "text": ("set",),
+            "notify": ("send",),
         }
         for grp, subs in expected.items():
             r = self._run([grp, "--help"], hass_instance)
@@ -799,8 +887,15 @@ class TestCLISubprocess:
         # light on — the headline command, most flags
         r = self._run(["light", "on", "--help"], hass_instance)
         assert r.returncode == 0, r.stderr
-        for flag in ("--brightness", "--brightness-pct", "--kelvin",
-                     "--rgb", "--effect", "--flash", "--transition"):
+        for flag in (
+            "--brightness",
+            "--brightness-pct",
+            "--kelvin",
+            "--rgb",
+            "--effect",
+            "--flash",
+            "--transition",
+        ):
             assert flag in r.stdout, f"light on missing {flag!r}"
 
         # climate set-temperature — multiple ranges
@@ -812,15 +907,20 @@ class TestCLISubprocess:
         # media-player play-media — three positional args + options
         r = self._run(["media-player", "play-media", "--help"], hass_instance)
         assert r.returncode == 0, r.stderr
-        for tok in ("ENTITY_ID", "MEDIA_CONTENT_ID", "MEDIA_CONTENT_TYPE",
-                    "--enqueue", "--announce", "--extra"):
+        for tok in (
+            "ENTITY_ID",
+            "MEDIA_CONTENT_ID",
+            "MEDIA_CONTENT_TYPE",
+            "--enqueue",
+            "--announce",
+            "--extra",
+        ):
             assert tok in r.stdout, f"media-player play-media missing {tok!r}"
 
         # remote send-command — repeatable command + repeat/delay options
         r = self._run(["remote", "send-command", "--help"], hass_instance)
         assert r.returncode == 0, r.stderr
-        for flag in ("--command", "--device", "--num-repeats",
-                     "--delay-secs", "--hold-secs"):
+        for flag in ("--command", "--device", "--num-repeats", "--delay-secs", "--hold-secs"):
             assert flag in r.stdout, f"remote send-command missing {flag!r}"
 
         # notify send — title/service/target/data
@@ -836,9 +936,17 @@ class TestCLISubprocess:
         """
         marker = "cli-anything entity-control v4 probe"
         r = self._run(
-            ["notify", "send", marker, "--title", "v4-probe",
-             "--service", "persistent_notification"],
-            hass_instance, check=False,
+            [
+                "notify",
+                "send",
+                marker,
+                "--title",
+                "v4-probe",
+                "--service",
+                "persistent_notification",
+            ],
+            hass_instance,
+            check=False,
         )
         # `notify.persistent_notification` only auto-registers when the notify
         # component is loaded. The minimal test fixture does not load notify:,
@@ -846,9 +954,7 @@ class TestCLISubprocess:
         # CLI wiring is already proved by --help and the CliRunner suite.
         err_lc = (r.stderr or "").lower()
         if r.returncode != 0 and (
-            "not found" in err_lc
-            or "400" in err_lc
-            or "service not found" in err_lc
+            "not found" in err_lc or "400" in err_lc or "service not found" in err_lc
         ):
             pytest.skip(
                 "notify.persistent_notification not registered on this HA fixture",
@@ -859,8 +965,9 @@ class TestCLISubprocess:
         nlist = self._run(["--json", "notifications", "list"], hass_instance)
         assert nlist.returncode == 0, nlist.stderr
         data = json.loads(nlist.stdout)
-        assert any(marker in (n.get("message", "") or "") for n in data), \
+        assert any(marker in (n.get("message", "") or "") for n in data), (
             f"persistent notification with marker {marker!r} not found in {data!r}"
+        )
 
     def test_v4_number_set_dry_run_via_service(self, hass_instance):
         """The number/text/select/button/notify shortcuts don't have --dry-run;
@@ -869,10 +976,18 @@ class TestCLISubprocess:
         is the same one the shortcut would target.
         """
         r = self._run(
-            ["--json", "service", "call", "number", "set_value",
-             "-T", "entity_id=number.does_not_exist",
-             "-D", "value=42",
-             "--dry-run"],
+            [
+                "--json",
+                "service",
+                "call",
+                "number",
+                "set_value",
+                "-T",
+                "entity_id=number.does_not_exist",
+                "-D",
+                "value=42",
+                "--dry-run",
+            ],
             hass_instance,
         )
         assert r.returncode == 0, r.stderr
@@ -886,14 +1001,24 @@ class TestCLISubprocess:
     def test_v7_action_run_live(self, hass_instance):
         """`action run` executes an ad-hoc sequence through HA's script engine."""
         r = self._run(
-            ["--json", "action", "run",
-             "--sequence",
-             json.dumps([
-                 {"action": "persistent_notification.create",
-                  "data": {"title": "v7 probe",
-                           "message": "cli-anything action run",
-                           "notification_id": "cli_anything_action_run"}},
-             ])],
+            [
+                "--json",
+                "action",
+                "run",
+                "--sequence",
+                json.dumps(
+                    [
+                        {
+                            "action": "persistent_notification.create",
+                            "data": {
+                                "title": "v7 probe",
+                                "message": "cli-anything action run",
+                                "notification_id": "cli_anything_action_run",
+                            },
+                        },
+                    ]
+                ),
+            ],
             hass_instance,
         )
         assert r.returncode == 0, r.stderr
@@ -905,16 +1030,23 @@ class TestCLISubprocess:
         nlist = self._run(["--json", "notifications", "list"], hass_instance)
         assert nlist.returncode == 0, nlist.stderr
         notes = json.loads(nlist.stdout)
-        assert any(
-            n.get("notification_id") == "cli_anything_action_run" for n in notes
-        ), f"notification not created by action run: {notes!r}"
+        assert any(n.get("notification_id") == "cli_anything_action_run" for n in notes), (
+            f"notification not created by action run: {notes!r}"
+        )
 
     def test_v7_action_run_service_shorthand_live(self, hass_instance):
         r = self._run(
-            ["--json", "action", "run",
-             "--service", "persistent_notification.create",
-             "-d", "message=shorthand probe",
-             "-d", "notification_id=cli_anything_action_shorthand"],
+            [
+                "--json",
+                "action",
+                "run",
+                "--service",
+                "persistent_notification.create",
+                "-d",
+                "message=shorthand probe",
+                "-d",
+                "notification_id=cli_anything_action_shorthand",
+            ],
             hass_instance,
         )
         assert r.returncode == 0, r.stderr
@@ -922,8 +1054,16 @@ class TestCLISubprocess:
 
     def test_v7_action_run_dry_run_live(self, hass_instance):
         r = self._run(
-            ["--json", "action", "run", "--service", "light.turn_on",
-             "-t", "entity_id=light.nope", "--dry-run"],
+            [
+                "--json",
+                "action",
+                "run",
+                "--service",
+                "light.turn_on",
+                "-t",
+                "entity_id=light.nope",
+                "--dry-run",
+            ],
             hass_instance,
         )
         assert r.returncode == 0, r.stderr
@@ -934,16 +1074,26 @@ class TestCLISubprocess:
     def test_v7_action_validate_live(self, hass_instance):
         """Real `validate_config`: a good action block and a bogus one."""
         good = self._run(
-            ["--json", "action", "validate",
-             "--actions", json.dumps([{"action": "homeassistant.check_config"}])],
+            [
+                "--json",
+                "action",
+                "validate",
+                "--actions",
+                json.dumps([{"action": "homeassistant.check_config"}]),
+            ],
             hass_instance,
         )
         assert good.returncode == 0, good.stderr
         assert json.loads(good.stdout)["actions"]["valid"] is True
 
         bad = self._run(
-            ["--json", "action", "validate",
-             "--triggers", json.dumps([{"trigger": "not_a_real_trigger"}])],
+            [
+                "--json",
+                "action",
+                "validate",
+                "--triggers",
+                json.dumps([{"trigger": "not_a_real_trigger"}]),
+            ],
             hass_instance,
         )
         assert bad.returncode == 0, bad.stderr
@@ -953,28 +1103,35 @@ class TestCLISubprocess:
 
     def test_v7_action_validate_automation_live(self, hass_instance, tmp_path):
         good_cfg = tmp_path / "good.json"
-        good_cfg.write_text(json.dumps({
-            "alias": "v7 probe",
-            "trigger": [{"trigger": "state", "entity_id": "sun.sun"}],
-            "action": [{"action": "homeassistant.check_config"}],
-        }))
-        r = self._run(
-            ["--json", "action", "validate-automation", str(good_cfg)], hass_instance
+        good_cfg.write_text(
+            json.dumps(
+                {
+                    "alias": "v7 probe",
+                    "trigger": [{"trigger": "state", "entity_id": "sun.sun"}],
+                    "action": [{"action": "homeassistant.check_config"}],
+                }
+            )
         )
+        r = self._run(["--json", "action", "validate-automation", str(good_cfg)], hass_instance)
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
         assert data["valid"] is True
         assert sorted(data["checked"]) == ["actions", "triggers"]
 
         bad_cfg = tmp_path / "bad.json"
-        bad_cfg.write_text(json.dumps({
-            "alias": "v7 broken",
-            "triggers": [{"trigger": "state", "entity_id": "sun.sun"}],
-            "actions": [{"action": "definitely.not_a_service", "data": []}],
-        }))
+        bad_cfg.write_text(
+            json.dumps(
+                {
+                    "alias": "v7 broken",
+                    "triggers": [{"trigger": "state", "entity_id": "sun.sun"}],
+                    "actions": [{"action": "definitely.not_a_service", "data": []}],
+                }
+            )
+        )
         bad = self._run(
             ["--json", "action", "validate-automation", str(bad_cfg)],
-            hass_instance, check=False,
+            hass_instance,
+            check=False,
         )
         assert bad.returncode != 0, bad.stdout
         assert "invalid automation config" in (bad.stderr + bad.stdout).lower()
@@ -982,21 +1139,30 @@ class TestCLISubprocess:
     def test_v7_action_test_condition_live(self, hass_instance):
         """Real `test_condition` — a template that is true, then one that is false."""
         true_cond = self._run(
-            ["--json", "action", "test-condition",
-             "--condition",
-             json.dumps({"condition": "template", "value_template": "{{ 1 == 1 }}"}),
-             "--exit-code"],
+            [
+                "--json",
+                "action",
+                "test-condition",
+                "--condition",
+                json.dumps({"condition": "template", "value_template": "{{ 1 == 1 }}"}),
+                "--exit-code",
+            ],
             hass_instance,
         )
         assert true_cond.returncode == 0, true_cond.stderr
         assert json.loads(true_cond.stdout) == {"result": True}
 
         false_cond = self._run(
-            ["--json", "action", "test-condition",
-             "--condition",
-             json.dumps({"condition": "template", "value_template": "{{ 1 == 2 }}"}),
-             "--exit-code"],
-            hass_instance, check=False,
+            [
+                "--json",
+                "action",
+                "test-condition",
+                "--condition",
+                json.dumps({"condition": "template", "value_template": "{{ 1 == 2 }}"}),
+                "--exit-code",
+            ],
+            hass_instance,
+            check=False,
         )
         assert false_cond.returncode == 1
         assert json.loads(false_cond.stdout) == {"result": False}
@@ -1009,9 +1175,7 @@ class TestCLISubprocess:
         assert sources, "entity/source returned nothing on a live instance"
         assert all("domain" in v for v in sources.values())
 
-        grouped = self._run(
-            ["--json", "entity", "source", "--by-integration"], hass_instance
-        )
+        grouped = self._run(["--json", "entity", "source", "--by-integration"], hass_instance)
         assert grouped.returncode == 0, grouped.stderr
         by_int = json.loads(grouped.stdout)
         assert isinstance(by_int, dict)
@@ -1032,18 +1196,20 @@ class TestCLISubprocess:
             "alias": "cli-anything v7 workflow",
             "triggers": [{"trigger": "event", "event_type": "cli_anything_v7"}],
             "conditions": [],
-            "actions": [{
-                "action": "persistent_notification.create",
-                "data": {"message": "v7 workflow fired",
-                         "notification_id": "cli_anything_v7_workflow"},
-            }],
+            "actions": [
+                {
+                    "action": "persistent_notification.create",
+                    "data": {
+                        "message": "v7 workflow fired",
+                        "notification_id": "cli_anything_v7_workflow",
+                    },
+                }
+            ],
         }
         cfg_file = tmp_path / "wf.json"
         cfg_file.write_text(json.dumps(cfg))
 
-        pre = self._run(
-            ["--json", "action", "validate-automation", str(cfg_file)], hass_instance
-        )
+        pre = self._run(["--json", "action", "validate-automation", str(cfg_file)], hass_instance)
         assert pre.returncode == 0, pre.stderr
         assert json.loads(pre.stdout)["valid"] is True
 
@@ -1054,12 +1220,8 @@ class TestCLISubprocess:
         )
         assert ran.returncode == 0, ran.stderr
 
-        notes = json.loads(
-            self._run(["--json", "notifications", "list"], hass_instance).stdout
-        )
-        assert any(
-            n.get("notification_id") == "cli_anything_v7_workflow" for n in notes
-        )
+        notes = json.loads(self._run(["--json", "notifications", "list"], hass_instance).stdout)
+        assert any(n.get("notification_id") == "cli_anything_v7_workflow" for n in notes)
 
 
 class TestLiveScriptEngineCore:
@@ -1068,9 +1230,12 @@ class TestLiveScriptEngineCore:
     def test_execute_script_returns_context(self, live_client):
         result = script_engine_core.execute_script(
             live_client,
-            [{"action": "persistent_notification.create",
-              "data": {"message": "core probe",
-                       "notification_id": "cli_anything_core_exec"}}],
+            [
+                {
+                    "action": "persistent_notification.create",
+                    "data": {"message": "core probe", "notification_id": "cli_anything_core_exec"},
+                }
+            ],
         )
         assert isinstance(result, dict)
         assert result.get("context", {}).get("id")
@@ -1078,9 +1243,12 @@ class TestLiveScriptEngineCore:
     def test_execute_script_with_variables(self, live_client):
         result = script_engine_core.execute_script(
             live_client,
-            [{"action": "persistent_notification.create",
-              "data": {"message": "{{ msg }}",
-                       "notification_id": "cli_anything_core_vars"}}],
+            [
+                {
+                    "action": "persistent_notification.create",
+                    "data": {"message": "{{ msg }}", "notification_id": "cli_anything_core_vars"},
+                }
+            ],
             variables={"msg": "rendered from a script variable"},
         )
         assert result.get("context", {}).get("id")
@@ -1089,8 +1257,7 @@ class TestLiveScriptEngineCore:
         result = script_engine_core.run_service_action(
             live_client,
             "persistent_notification.create",
-            data={"message": "helper probe",
-                  "notification_id": "cli_anything_core_helper"},
+            data={"message": "helper probe", "notification_id": "cli_anything_core_helper"},
         )
         assert result.get("context", {}).get("id")
 
@@ -1108,8 +1275,10 @@ class TestLiveScriptEngineCore:
     def test_validate_automation_config_legacy_keys(self, live_client):
         out = script_engine_core.validate_automation_config(
             live_client,
-            {"trigger": [{"trigger": "event", "event_type": "x"}],
-             "action": [{"action": "homeassistant.check_config"}]},
+            {
+                "trigger": [{"trigger": "event", "event_type": "x"}],
+                "action": [{"action": "homeassistant.check_config"}],
+            },
         )
         assert out["valid"] is True
         assert out["checked"] == ["actions", "triggers"]
@@ -1122,19 +1291,28 @@ class TestLiveScriptEngineCore:
         assert out["valid"] is True
 
     def test_condition_holds_template(self, live_client):
-        assert script_engine_core.condition_holds(
-            live_client, {"condition": "template", "value_template": "{{ 2 > 1 }}"}
-        ) is True
-        assert script_engine_core.condition_holds(
-            live_client, {"condition": "template", "value_template": "{{ 2 < 1 }}"}
-        ) is False
+        assert (
+            script_engine_core.condition_holds(
+                live_client, {"condition": "template", "value_template": "{{ 2 > 1 }}"}
+            )
+            is True
+        )
+        assert (
+            script_engine_core.condition_holds(
+                live_client, {"condition": "template", "value_template": "{{ 2 < 1 }}"}
+            )
+            is False
+        )
 
     def test_condition_with_variables(self, live_client):
-        assert script_engine_core.condition_holds(
-            live_client,
-            {"condition": "template", "value_template": "{{ limit > 5 }}"},
-            variables={"limit": 10},
-        ) is True
+        assert (
+            script_engine_core.condition_holds(
+                live_client,
+                {"condition": "template", "value_template": "{{ limit > 5 }}"},
+                variables={"limit": 10},
+            )
+            is True
+        )
 
     def test_test_conditions_batch_is_error_tolerant(self, live_client):
         rows = script_engine_core.test_conditions(
@@ -1172,9 +1350,7 @@ class TestLiveFrontendTemplateWs:
         assert isinstance(out["result"], int)
 
     def test_render_template_listeners_name_the_entity(self, live_client):
-        out = template_ws_core.render(
-            live_client, "{{ states('persistent_notification.x') }}"
-        )
+        out = template_ws_core.render(live_client, "{{ states('persistent_notification.x') }}")
         assert out["listeners"]["entities"] == ["persistent_notification.x"]
 
     def test_listeners_all_flag_for_full_scan(self, live_client):
@@ -1287,8 +1463,9 @@ class TestCLIFrontendTemplateWsSubprocess(TestCLISubprocess):
             assert grp in r.stdout, f"missing {grp!r} in --help output"
 
     def test_template_ws_render_value_only(self, hass_instance):
-        r = self._run(["--json", "template-ws", "render", "{{ 6 * 7 }}", "--value-only"],
-                      hass_instance)
+        r = self._run(
+            ["--json", "template-ws", "render", "{{ 6 * 7 }}", "--value-only"], hass_instance
+        )
         assert json.loads(r.stdout) == 42
 
     def test_template_ws_listeners_entities_only(self, hass_instance):
@@ -1305,15 +1482,25 @@ class TestCLIFrontendTemplateWsSubprocess(TestCLISubprocess):
         )
         assert ok.returncode == 0
         bad = self._run(
-            ["--json", "template-ws", "uses", "light.nope", "{{ states('sun.sun') }}",
-             "--exit-code"],
-            hass_instance, check=False,
+            [
+                "--json",
+                "template-ws",
+                "uses",
+                "light.nope",
+                "{{ states('sun.sun') }}",
+                "--exit-code",
+            ],
+            hass_instance,
+            check=False,
         )
         assert bad.returncode == 1
 
     def test_template_ws_validate_exit_code(self, hass_instance):
-        r = self._run(["--json", "template-ws", "validate", "{{ 1 | no_such_filter }}"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "template-ws", "validate", "{{ 1 | no_such_filter }}"],
+            hass_instance,
+            check=False,
+        )
         assert r.returncode != 0
 
     def test_panel_list_and_get(self, hass_instance):
@@ -1346,16 +1533,34 @@ class TestCLIFrontendTemplateWsSubprocess(TestCLISubprocess):
 
     def test_entity_convertible_units_exit_code(self, hass_instance):
         good = self._run(
-            ["--json", "entity", "convertible-units", "--device-class", "temperature",
-             "--unit", "°F", "--exit-code"],
-            hass_instance, check=False,
+            [
+                "--json",
+                "entity",
+                "convertible-units",
+                "--device-class",
+                "temperature",
+                "--unit",
+                "°F",
+                "--exit-code",
+            ],
+            hass_instance,
+            check=False,
         )
         self._skip_if_unknown_command(good, "sensor/device_class_convertible_units")
         assert good.returncode == 0
         bad = self._run(
-            ["--json", "entity", "convertible-units", "--device-class", "temperature",
-             "--unit", "kWh", "--exit-code"],
-            hass_instance, check=False,
+            [
+                "--json",
+                "entity",
+                "convertible-units",
+                "--device-class",
+                "temperature",
+                "--unit",
+                "kWh",
+                "--exit-code",
+            ],
+            hass_instance,
+            check=False,
         )
         assert bad.returncode == 1
 
@@ -1367,6 +1572,7 @@ class TestCLIFrontendTemplateWsSubprocess(TestCLISubprocess):
 
 
 # ─────────────────────────────────────── fourth refine pass: live coverage
+
 
 class TestRefineV4Live:
     """The three clusters added in the fourth refine pass, against a real HA.
@@ -1396,7 +1602,8 @@ class TestRefineV4Live:
     def _run(self, args, hass_instance, check=True):
         return subprocess.run(
             CLI_BASE + args,
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
             env=self._env(hass_instance),
             check=check,
             timeout=60,
@@ -1412,7 +1619,8 @@ class TestRefineV4Live:
         """The half that matters: a label HA cannot resolve does NOTHING."""
         r = self._run(
             ["--json", "target", "extract", "--label-id", "definitely_not_a_label"],
-            hass_instance, check=False,
+            hass_instance,
+            check=False,
         )
         self._skip_if_unknown_command(r, "extract_from_target")
         assert r.returncode == 0, r.stderr
@@ -1423,15 +1631,17 @@ class TestRefineV4Live:
     def test_services_for_target(self, hass_instance):
         r = self._run(
             ["--json", "target", "services", "--entity-id", "sun.sun"],
-            hass_instance, check=False,
+            hass_instance,
+            check=False,
         )
         self._skip_if_unknown_command(r, "get_services_for_target")
         assert r.returncode == 0, r.stderr
         assert isinstance(json.loads(r.stdout)["services"], list)
 
     def test_slugify_is_has_own(self, hass_instance):
-        r = self._run(["--json", "target", "slugify", "Living Room — Lamp #2"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "target", "slugify", "Living Room — Lamp #2"], hass_instance, check=False
+        )
         self._skip_if_unknown_command(r, "slugify")
         assert r.returncode == 0, r.stderr
         assert json.loads(r.stdout)["slug"] == "living_room_lamp_2"
@@ -1453,8 +1663,9 @@ class TestRefineV4Live:
 
     def test_backup_download_requires_an_agent_id(self, hass_instance):
         """HA answers a missing agent_id with an EMPTY 400 — refuse first."""
-        r = self._run(["--json", "backup", "download", "nope", "/tmp/x.tar"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "backup", "download", "nope", "/tmp/x.tar"], hass_instance, check=False
+        )
         assert r.returncode != 0
         assert "--agent-id" in (r.stdout + r.stderr)
 
@@ -1464,7 +1675,8 @@ class TestRefineV4Live:
         f.write_text("x")
         r = self._run(
             ["--json", "media", "upload", str(f), "--target", "media-source://media_source/."],
-            hass_instance, check=False,
+            hass_instance,
+            check=False,
         )
         assert r.returncode != 0
         assert "image/*" in (r.stdout + r.stderr)
@@ -1480,8 +1692,11 @@ class TestRefineV4Live:
         assert all("languages_from" in row for row in rows)
 
     def test_intent_handle_runs_an_intent_without_the_sentence_parser(self, hass_instance):
-        r = self._run(["--json", "intent", "handle", "HassGetState", "--slot", "name=sun"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "intent", "handle", "HassGetState", "--slot", "name=sun"],
+            hass_instance,
+            check=False,
+        )
         if r.returncode != 0 and "404" in (r.stderr or ""):
             pytest.skip("intent component not loaded in this HA build")
         assert r.returncode == 0, r.stderr
@@ -1593,9 +1808,7 @@ class TestRefineV5Live:
         )
         data = json.loads(r.stdout)
         assert data["applied"] is False
-        assert data["changes"] == [
-            {"key": "time_zone", "from": "Etc/UTC", "to": "Europe/London"}
-        ]
+        assert data["changes"] == [{"key": "time_zone", "from": "Etc/UTC", "to": "Europe/London"}]
         # And the instance really did not move.
         after = json.loads(self._run(["--json", "system", "core-config"], hass_instance).stdout)
         assert after["time_zone"] == "Etc/UTC"
@@ -1635,8 +1848,14 @@ class TestRefineV5Live:
             {"key": "elevation", "requested": 123, "actual": 123, "took": True}
         ]
         restore = self._run(
-            ["--json", "system", "set-config", "--elevation", str(before["elevation"] or 0),
-             "--apply"],
+            [
+                "--json",
+                "system",
+                "set-config",
+                "--elevation",
+                str(before["elevation"] or 0),
+                "--apply",
+            ],
             hass_instance,
             check=False,
         )
@@ -1662,15 +1881,14 @@ class TestRefineV5Live:
 
     def test_assist_prepare_against_the_real_conversation_agent(self, hass_instance):
         """`conversation` IS loaded here, so this is a real warm-up, not a skip."""
-        r = self._run(["--json", "assist", "prepare", "--language", "en"], hass_instance,
-                      check=False)
+        r = self._run(
+            ["--json", "assist", "prepare", "--language", "en"], hass_instance, check=False
+        )
         self._skip_if_absent(r, "conversation/prepare")
         assert r.returncode == 0, r.stderr
         assert json.loads(r.stdout)["prepared"] is True
 
-    def test_wake_words_refuses_a_satellite_entity_without_touching_the_wire(
-        self, hass_instance
-    ):
+    def test_wake_words_refuses_a_satellite_entity_without_touching_the_wire(self, hass_instance):
         """The mistake this guard exists for — wake words are CONFIGURED on the
         satellite and OFFERED by the detection engine, and HA's own answer is a
         voluptuous error about a schema."""
@@ -1733,9 +1951,7 @@ class TestRefineV5Live:
         assert r.returncode == 1
         assert r.stderr.strip()
 
-    def test_config_entry_get_direct_on_a_missing_entry_is_an_error_not_empty(
-        self, hass_instance
-    ):
+    def test_config_entry_get_direct_on_a_missing_entry_is_an_error_not_empty(self, hass_instance):
         r = self._run(
             ["--json", "config-entry", "get", "nope", "--direct"], hass_instance, check=False
         )
@@ -1832,7 +2048,11 @@ class TestRefineV6Live:
         env["HASS_URL"] = "http://127.0.0.1:1"
         r = subprocess.run(
             CLI_BASE + ["--json", "system", "ping"],
-            capture_output=True, text=True, env=env, check=False, timeout=60,
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            timeout=60,
         )
         assert r.returncode == 1
         assert r.stderr.strip()
@@ -1859,8 +2079,16 @@ class TestRefineV6Live:
         created = self._run(["--json", "auth", "user", "create", name], hass_instance)
         user_id = json.loads(created.stdout)["user"]["id"]
         self._run(
-            ["--json", "auth", "user", "credential-create", user_id, username,
-             "--password", "initial-password-1"],
+            [
+                "--json",
+                "auth",
+                "user",
+                "credential-create",
+                user_id,
+                username,
+                "--password",
+                "initial-password-1",
+            ],
             hass_instance,
         )
         return user_id
@@ -1868,8 +2096,15 @@ class TestRefineV6Live:
     def test_reset_password_on_a_real_user(self, hass_instance):
         user_id = self._make_user(hass_instance, "CLI Reset Target", "cli_reset_target")
         r = self._run(
-            ["--json", "auth", "user", "reset-password", user_id,
-             "--password", "a-different-password-2"],
+            [
+                "--json",
+                "auth",
+                "user",
+                "reset-password",
+                user_id,
+                "--password",
+                "a-different-password-2",
+            ],
             hass_instance,
             check=False,
         )
@@ -1919,8 +2154,7 @@ class TestRefineV6Live:
 
     def test_reset_password_on_a_missing_user_names_the_lookup(self, hass_instance):
         r = self._run(
-            ["--json", "auth", "user", "reset-password", "not-a-real-user-id",
-             "--password", "x"],
+            ["--json", "auth", "user", "reset-password", "not-a-real-user-id", "--password", "x"],
             hass_instance,
             check=False,
         )
@@ -1975,8 +2209,9 @@ class TestRefineV6Live:
         assert json.loads(r.stdout)["applied"] is False
 
     def test_cloud_entity_id_guard_is_client_side(self, hass_instance):
-        r = self._run(["--json", "cloud", "alexa", "entity", "notanentity"],
-                      hass_instance, check=False)
+        r = self._run(
+            ["--json", "cloud", "alexa", "entity", "notanentity"], hass_instance, check=False
+        )
         assert r.returncode == 1
         assert "Not an entity_id" in r.stderr
 
@@ -2007,7 +2242,8 @@ class TestThreadLive:
     def _run(self, args, hass_instance, check=False):
         return subprocess.run(
             CLI_BASE + args,
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
             env=self._env(hass_instance),
             check=check,
             timeout=60,
@@ -2065,7 +2301,13 @@ class TestThreadLive:
 
     def test_decode_reveal_prints_the_key_when_asked(self, hass_instance):
         r = self._run(
-            ["--json", "thread", "decode", "0e080000000000010000051000112233445566778899aabbccddeeff", "--reveal"],
+            [
+                "--json",
+                "thread",
+                "decode",
+                "0e080000000000010000051000112233445566778899aabbccddeeff",
+                "--reveal",
+            ],
             hass_instance,
         )
         assert r.returncode == 0, r.stderr
@@ -2173,9 +2415,7 @@ class TestMediaProxyLive:
         assert data["expires"] is None
 
     def test_signed_stream_url_points_at_the_stream_view(self, hass_instance):
-        r = self._run(
-            ["--json", "camera", "proxy-url", "camera.front", "--stream"], hass_instance
-        )
+        r = self._run(["--json", "camera", "proxy-url", "camera.front", "--stream"], hass_instance)
         assert r.returncode == 0, r.stderr
         data = json.loads(r.stdout)
         assert data["path"].startswith("/api/camera_proxy_stream/camera.front")
@@ -2197,8 +2437,11 @@ class TestMediaProxyLive:
     def test_artwork_of_a_missing_player_does_not_traceback(self, hass_instance, tmp_path):
         r = self._run(
             [
-                "--json", "media-player", "artwork",
-                "media_player.does_not_exist", str(tmp_path / "a.jpg"),
+                "--json",
+                "media-player",
+                "artwork",
+                "media_player.does_not_exist",
+                str(tmp_path / "a.jpg"),
             ],
             hass_instance,
         )
@@ -2214,8 +2457,18 @@ class TestMediaProxyLive:
             (["camera", "snapshot", "camera.x", "OUT", "--width", "640"], "must be given together"),
             (["camera", "capture", "camera.x", "OUT", "--interval", "0.1"], "interval must be >="),
             (
-                ["camera", "capture", "camera.x", "OUT", "--frames", "50",
-                 "--interval", "1.0", "--timeout", "2"],
+                [
+                    "camera",
+                    "capture",
+                    "camera.x",
+                    "OUT",
+                    "--frames",
+                    "50",
+                    "--interval",
+                    "1.0",
+                    "--timeout",
+                    "2",
+                ],
                 "cannot capture",
             ),
             (["camera", "capture", "camera.x", "OUT", "--frames", "0"], "frames must be >= 1"),
@@ -2243,9 +2496,7 @@ class TestMediaProxyLive:
         """A safety check that ends in a stack trace reads as a crash."""
         dest = tmp_path / "taken.jpg"
         dest.write_bytes(b"do not lose me")
-        r = self._run(
-            ["--json", "camera", "snapshot", "camera.front", str(dest)], hass_instance
-        )
+        r = self._run(["--json", "camera", "snapshot", "camera.front", str(dest)], hass_instance)
         assert r.returncode == 1
         assert "Traceback" not in r.stderr
         assert "--overwrite" in r.stderr
@@ -2291,8 +2542,9 @@ class TestLiveSupervisorAbsent:
         `available: false` above would be measuring the wrong thing.
         """
         with pytest.raises(HomeAssistantError) as exc:
-            live_client.ws_call("supervisor/api", {"endpoint": "/supervisor/info",
-                                                    "method": "get", "timeout": 10})
+            live_client.ws_call(
+                "supervisor/api", {"endpoint": "/supervisor/info", "method": "get", "timeout": 10}
+            )
         assert exc.value.code == "unknown_command"
 
     def test_status_short_circuits_on_the_first_component(self, live_client):
@@ -2420,7 +2672,8 @@ class _SupervisorCliRunner:
     def _run(self, args, hass_instance, check=True):
         return subprocess.run(
             CLI_BASE + args,
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
             env=self._env(hass_instance),
             check=check,
             timeout=60,
@@ -2567,19 +2820,16 @@ class TestCLISupervisorWorkflow(_SupervisorCliRunner):
         list independently. A harness where these disagreed would be lying in
         one of the two places.
         """
-        components = json.loads(
-            self._run(["--json", "system", "components"], hass_instance).stdout
-        )
+        components = json.loads(self._run(["--json", "system", "components"], hass_instance).stdout)
         loaded = components if isinstance(components, list) else components.get("components", [])
-        avail = json.loads(
-            self._run(["--json", "supervisor", "available"], hass_instance).stdout
-        )
+        avail = json.loads(self._run(["--json", "supervisor", "available"], hass_instance).stdout)
         assert ("hassio" in loaded) is avail["available"]
         assert avail["available"] is False
 
     def test_the_group_appears_in_the_root_help(self, hass_instance):
         r = self._run(["--help"], hass_instance)
         assert "supervisor" in r.stdout
+
 
 class TestLiveZwaveAbsent:
     """The test instance has no Z-Wave controller, so `zwave_js` never loads.
@@ -2636,7 +2886,10 @@ class TestLiveZwaveAbsent:
     def test_available_cli_branch_point(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "zwave", "available"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 0, r.stderr
         out = json.loads(r.stdout)
@@ -2646,7 +2899,10 @@ class TestLiveZwaveAbsent:
     def test_status_cli_says_so_cleanly(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "zwave", "status", "--entry", "x"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 1
         assert "no Z-Wave controller" in r.stderr
@@ -2655,7 +2911,10 @@ class TestLiveZwaveAbsent:
     def test_the_group_appears_in_the_root_help(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--help"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert "zwave" in r.stdout
 
@@ -2675,18 +2934,48 @@ class TestLiveZwaveAbsent:
             ("stop_inclusion", lambda c: zwave_js_core.stop_inclusion(c, "x")),
             ("stop_exclusion", lambda c: zwave_js_core.stop_exclusion(c, "x")),
             ("replace_failed_node", lambda c: zwave_js_core.replace_failed_node(c, "dev-1")),
-            ("grant_security_classes", lambda c: zwave_js_core.grant_security_classes(c, "x", ["s2_authenticated"])),
-            ("validate_dsk_and_enter_pin", lambda c: zwave_js_core.validate_dsk_and_enter_pin(c, "x", "12345")),
-            ("cancel_secure_bootstrap_s2", lambda c: zwave_js_core.cancel_secure_bootstrap_s2(c, "x")),
-            ("provision_smart_start_node", lambda c: zwave_js_core.provision_smart_start_node(c, "x", qr_code_string="90:1,1")),
-            ("unprovision_smart_start_node", lambda c: zwave_js_core.unprovision_smart_start_node(c, "x", dsk="d")),
+            (
+                "grant_security_classes",
+                lambda c: zwave_js_core.grant_security_classes(c, "x", ["s2_authenticated"]),
+            ),
+            (
+                "validate_dsk_and_enter_pin",
+                lambda c: zwave_js_core.validate_dsk_and_enter_pin(c, "x", "12345"),
+            ),
+            (
+                "cancel_secure_bootstrap_s2",
+                lambda c: zwave_js_core.cancel_secure_bootstrap_s2(c, "x"),
+            ),
+            (
+                "provision_smart_start_node",
+                lambda c: zwave_js_core.provision_smart_start_node(c, "x", qr_code_string="90:1,1"),
+            ),
+            (
+                "unprovision_smart_start_node",
+                lambda c: zwave_js_core.unprovision_smart_start_node(c, "x", dsk="d"),
+            ),
             ("get_provisioning_entries", lambda c: zwave_js_core.get_provisioning_entries(c, "x")),
-            ("parse_qr_code_string", lambda c: zwave_js_core.parse_qr_code_string(c, "x", "90:1,1")),
-            ("refresh_node_cc_values", lambda c: zwave_js_core.refresh_node_cc_values(c, "dev-1", 112)),
+            (
+                "parse_qr_code_string",
+                lambda c: zwave_js_core.parse_qr_code_string(c, "x", "90:1,1"),
+            ),
+            (
+                "refresh_node_cc_values",
+                lambda c: zwave_js_core.refresh_node_cc_values(c, "dev-1", 112),
+            ),
             ("invoke_cc_api", lambda c: zwave_js_core.invoke_cc_api(c, "dev-1", 112, "get")),
-            ("get_raw_config_parameter", lambda c: zwave_js_core.get_raw_config_parameter(c, "dev-1", 7)),
-            ("get_node_firmware_update_capabilities", lambda c: zwave_js_core.get_node_firmware_update_capabilities(c, "dev-1")),
-            ("is_any_ota_firmware_update_in_progress", lambda c: zwave_js_core.is_any_ota_firmware_update_in_progress(c, "x")),
+            (
+                "get_raw_config_parameter",
+                lambda c: zwave_js_core.get_raw_config_parameter(c, "dev-1", 7),
+            ),
+            (
+                "get_node_firmware_update_capabilities",
+                lambda c: zwave_js_core.get_node_firmware_update_capabilities(c, "dev-1"),
+            ),
+            (
+                "is_any_ota_firmware_update_in_progress",
+                lambda c: zwave_js_core.is_any_ota_firmware_update_in_progress(c, "x"),
+            ),
             ("abort_firmware_update", lambda c: zwave_js_core.abort_firmware_update(c, "dev-1")),
         ]
 
@@ -2712,7 +3001,10 @@ class TestLiveZwaveAbsent:
     def test_new_cli_commands_refuse_cleanly(self, hass_instance, args):
         r = subprocess.run(
             CLI_BASE + ["--json", "zwave", *args],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 1, r.stdout + r.stderr
         assert "no Z-Wave controller" in r.stderr
@@ -2731,6 +3023,90 @@ class TestLiveZwaveAbsent:
             zwave_js_core.grant_security_classes(live_client, "x", ["s2_titanium"])
         with pytest.raises(ValueError, match="PIN"):
             zwave_js_core.validate_dsk_and_enter_pin(live_client, "x", "  ")
+
+    # ── v1.64.0 refine pass: the live-monitoring subscriptions ─────────────
+    #
+    # The `subscribe_*` family, same absence discipline. A subscription
+    # surfaces the refusal at ws_subscribe time (the handshake succeeds, the
+    # ack fails) — the guard must still translate it, and the CLI must not
+    # hang: an absent surface answers immediately, never with an idle socket.
+
+    @staticmethod
+    def _subscribe_surface_calls():
+        """One call per command the v1.64 pass added — all of them must run."""
+        sink = lambda event: None  # noqa: E731
+        return [
+            (
+                "subscribe_node_status",
+                lambda c: zwave_js_core.subscribe_node_status(
+                    c, "dev-1", on_event=sink, max_events=1
+                ),
+            ),
+            (
+                "subscribe_node_statistics",
+                lambda c: zwave_js_core.subscribe_node_statistics(
+                    c, "dev-1", on_event=sink, max_events=1
+                ),
+            ),
+            (
+                "subscribe_firmware_update_status",
+                lambda c: zwave_js_core.subscribe_firmware_update_status(
+                    c, "dev-1", on_event=sink, max_events=1
+                ),
+            ),
+            (
+                "subscribe_controller_statistics",
+                lambda c: zwave_js_core.subscribe_controller_statistics(
+                    c, "x", on_event=sink, max_events=1
+                ),
+            ),
+            (
+                "subscribe_rebuild_routes_progress",
+                lambda c: zwave_js_core.subscribe_rebuild_routes_progress(
+                    c, "x", on_event=sink, max_events=1
+                ),
+            ),
+            (
+                "subscribe_log_updates",
+                lambda c: zwave_js_core.subscribe_log_updates(c, "x", on_event=sink, max_events=1),
+            ),
+            (
+                "subscribe_s2_inclusion",
+                lambda c: zwave_js_core.subscribe_s2_inclusion(c, "x", on_event=sink, max_events=1),
+            ),
+        ]
+
+    def test_every_subscription_raises_the_explanation_immediately(self, live_client):
+        """Absence is answered at the ack — never an idle open-ended socket."""
+        for name, call in self._subscribe_surface_calls():
+            with pytest.raises(HomeAssistantError, match="no Z-Wave controller"):
+                call(live_client)
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["watch-node", "dev-1"],
+            ["watch-node-stats", "dev-1"],
+            ["watch-fw", "dev-1"],
+            ["watch-controller", "x"],
+            ["watch-routes", "x"],
+            ["watch-logs", "x"],
+            ["watch-s2", "x"],
+        ],
+        ids=["node", "node-stats", "fw", "controller", "routes", "logs", "s2"],
+    )
+    def test_watch_cli_commands_refuse_cleanly(self, hass_instance, args):
+        r = subprocess.run(
+            CLI_BASE + ["--json", "zwave", *args],
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
+        )
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "no Z-Wave controller" in r.stderr
+        assert "Traceback" not in r.stderr
+        assert r.stdout == ""  # the stream printed nothing on a dead surface
 
 
 class TestLiveMatterAbsent:
@@ -2785,7 +3161,10 @@ class TestLiveMatterAbsent:
     def test_available_cli_branch_point(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "matter", "available"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 0, r.stderr
         out = json.loads(r.stdout)
@@ -2795,7 +3174,10 @@ class TestLiveMatterAbsent:
     def test_ping_cli_says_so_cleanly(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "matter", "ping", "dev-1"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 1
         assert "no Matter controller" in r.stderr
@@ -2804,7 +3186,10 @@ class TestLiveMatterAbsent:
     def test_nodes_cli_lists_the_registry(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "matter", "nodes"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 0, r.stderr
         assert isinstance(json.loads(r.stdout), list)
@@ -2812,7 +3197,10 @@ class TestLiveMatterAbsent:
     def test_the_group_appears_in_the_root_help(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--help"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert "matter" in r.stdout
 
@@ -2890,7 +3278,10 @@ class TestLiveInsteonAbsent:
     def test_available_cli_branch_point(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "insteon", "available"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 0, r.stderr
         out = json.loads(r.stdout)
@@ -2900,7 +3291,10 @@ class TestLiveInsteonAbsent:
     def test_config_cli_says_so_cleanly(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "insteon", "config"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 1
         assert "no Insteon modem" in r.stderr
@@ -2910,7 +3304,10 @@ class TestLiveInsteonAbsent:
         """A bad housecode dies as click usage, with no HA round-trip."""
         r = subprocess.run(
             CLI_BASE + ["insteon", "add-x10", "z", "3", "light"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode != 0
         assert "'z' is not one of 'a'" in (r.stderr + r.stdout)
@@ -2918,7 +3315,10 @@ class TestLiveInsteonAbsent:
     def test_the_group_appears_in_the_root_help(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--help"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert "insteon" in r.stdout
 
@@ -2964,16 +3364,21 @@ class TestLiveLcnAbsent:
         with pytest.raises(ValueError):
             lcn_core.parse_address("bogus")
 
-    def test_entity_add_refuses_before_the_wire_when_the_payload_is_bad(
-        self, live_client
-    ):
+    def test_entity_add_refuses_before_the_wire_when_the_payload_is_bad(self, live_client):
         """A blank name dies client-side even on a real connection."""
         with pytest.raises(ValueError, match="name"):
-            lcn_core.add_entity(live_client, "abc123", "1.7", name="", domain="light",
-                            domain_data={"output": "OUTPUT1"})
+            lcn_core.add_entity(
+                live_client,
+                "abc123",
+                "1.7",
+                name="",
+                domain="light",
+                domain_data={"output": "OUTPUT1"},
+            )
         with pytest.raises(ValueError, match="scene"):
-            lcn_core.add_entity(live_client, "abc123", "1.7", name="x", domain="scene",
-                            domain_data={"register": 0})
+            lcn_core.add_entity(
+                live_client, "abc123", "1.7", name="x", domain="scene", domain_data={"register": 0}
+            )
 
     @staticmethod
     def _env(hass_instance):
@@ -2986,7 +3391,10 @@ class TestLiveLcnAbsent:
     def test_available_cli_says_so_with_exit_0(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "lcn", "available"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 0, r.stderr
         out = json.loads(r.stdout)
@@ -2996,20 +3404,35 @@ class TestLiveLcnAbsent:
     def test_devices_cli_says_so_cleanly(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "lcn", "devices", "abc123"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 1
         assert "no LCN bus" in r.stderr
         assert "Traceback" not in r.stderr
 
-    def test_entity_add_cli_refuses_before_the_wire_when_the_input_is_bad(
-        self, hass_instance
-    ):
+    def test_entity_add_cli_refuses_before_the_wire_when_the_input_is_bad(self, hass_instance):
         """A bad domain dies as click usage, with no HA round-trip."""
         r = subprocess.run(
-            CLI_BASE + ["lcn", "entity-add", "abc123", "1.7", "--domain",
-                        "input_boolean", "--name", "x", "--data", "{}"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            CLI_BASE
+            + [
+                "lcn",
+                "entity-add",
+                "abc123",
+                "1.7",
+                "--domain",
+                "input_boolean",
+                "--name",
+                "x",
+                "--data",
+                "{}",
+            ],
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode != 0
         assert "input_boolean" in (r.stderr + r.stdout)
@@ -3017,7 +3440,10 @@ class TestLiveLcnAbsent:
     def test_the_group_appears_in_the_root_help(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--help"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert "lcn" in r.stdout
 
@@ -3057,9 +3483,7 @@ class TestLiveDynaliteAbsent:
     def test_a_replace_reaches_wire_and_gets_the_same_fate(self, live_client):
         """--replace skips the read, so the wire refusal lands directly."""
         with pytest.raises(HomeAssistantError, match="no Dynalite bridge"):
-            dynalite_core.save(
-                live_client, "abc123", {"host": "bridge"}, replace=True
-            )
+            dynalite_core.save(live_client, "abc123", {"host": "bridge"}, replace=True)
 
     def test_key_validation_needs_no_integration(self, live_client):
         """Pure client-side: same answers with or without a bridge."""
@@ -3079,7 +3503,10 @@ class TestLiveDynaliteAbsent:
     def test_available_cli_says_so_with_exit_0(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "dynalite", "available"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 0, r.stderr
         out = json.loads(r.stdout)
@@ -3089,21 +3516,25 @@ class TestLiveDynaliteAbsent:
     def test_get_config_cli_says_so_cleanly(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--json", "dynalite", "get-config"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert r.returncode == 1
         assert "no Dynalite bridge" in r.stderr
         assert "Traceback" not in r.stderr
 
-    def test_save_config_cli_refuses_before_the_wire_when_the_input_is_bad(
-        self, hass_instance
-    ):
+    def test_save_config_cli_refuses_before_the_wire_when_the_input_is_bad(self, hass_instance):
         """An unknown key dies as click usage, with no HA round-trip."""
         r = subprocess.run(
-            CLI_BASE + ["dynalite", "save-config", "abc123",
-                        "--set", "bogus=1", "--set", "host=bridge"],
-            capture_output=True, text=True, env=self._env(hass_instance),
-            timeout=60, input="y\n",
+            CLI_BASE
+            + ["dynalite", "save-config", "abc123", "--set", "bogus=1", "--set", "host=bridge"],
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
+            input="y\n",
         )
         assert r.returncode != 0
         assert "bogus" in (r.stderr + r.stdout)
@@ -3111,6 +3542,9 @@ class TestLiveDynaliteAbsent:
     def test_the_group_appears_in_the_root_help(self, hass_instance):
         r = subprocess.run(
             CLI_BASE + ["--help"],
-            capture_output=True, text=True, env=self._env(hass_instance), timeout=60,
+            capture_output=True,
+            text=True,
+            env=self._env(hass_instance),
+            timeout=60,
         )
         assert "dynalite" in r.stdout

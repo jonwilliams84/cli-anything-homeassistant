@@ -1553,3 +1553,59 @@ test_full_e2e.py ...........  +5 in TestLiveZwaveAbsent (every new command
                                         though the integration is absent)
 after .......................... 5391 passed, 33 skipped
 ```
+
+## v1.64.0 refine pass — the `zwave` live-monitoring surface
+
+### Scope
+
+v1.54 closed the `zwave_js` panel's reads and config writes, v1.63 its
+pairing flow; what remained registered-but-unwrapped were the seven
+`subscribe_…` websocket commands — the surfaces the panel uses for its live
+views. v1.64 wraps them all as open-ended `watch-*` commands:
+`subscribe_node_status` / `subscribe_node_statistics` /
+`subscribe_firmware_update_status` (node-scoped) and
+`subscribe_controller_statistics` / `subscribe_rebuild_routes_progress` /
+`subscribe_log_updates` / `subscribe_s2_inclusion` (entry-scoped).
+
+### The thing a FakeClient run alone would have missed
+
+**A subscription is the opposite of a pairing run.** Where `add_node` must
+NOT be read as a subscription (the pairing server-side gets cancelled),
+these must BE subscriptions: a request/response read would close the socket
+at the ack, and HA would stream nothing to a caller that never stopped
+listening. The wrappers go through `ws_subscribe` with the `state-stream`
+lifetime contract (`stop_event` XOR `max_events`, both missing is a
+client-side `ValueError`), and the absent-integration guard fires at
+`ws_subscribe` time — the ack fails before anything streams, so the refusal
+is immediate, not an idle socket.
+
+### New tests
+
+```
+test_zwave_js.py ........... 133 cases, +24  (TestSubscribeNodeScope: exact
+                                              WS command + device_id payload,
+                                              entity-id resolution; Test-
+                                              SubscribeEntryScope; Test-
+                                              SubscribeLifetime: stop_event
+                                              XOR max_events, the count trims
+                                              the stream, non-callable cb;
+                                              TestSubscribeAbsenceGuard: the
+                                              note, and a non-absence code is
+                                              NOT rewritten)
+test_cli_zwave_wiring.py ...  79 cases, +21  (all seven watch commands
+                                              wired with their argument kind,
+                                              JSON-line events + summary
+                                              block, the --max-events
+                                              defaults, unresolvable-entity
+                                              inline refusal, all seven
+                                              refuse cleanly on an absent
+                                              integration)
+test_full_e2e.py ...........  +8 in TestLiveZwaveAbsent (every subscribe_*
+                                              core call raises the "no Z-Wave
+                                              controller" explanation
+                                              IMMEDIATELY on the real
+                                              instance; seven watch-* CLI
+                                              commands exit 1, empty stdout,
+                                              no traceback)
+after .......................... 5391+ tests pass
+```

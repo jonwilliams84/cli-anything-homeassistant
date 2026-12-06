@@ -10,11 +10,13 @@ the websocket layer if the wiring is wrong.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from click.testing import CliRunner
 
 from cli_anything.homeassistant import homeassistant_cli as cli_mod
+from cli_anything.homeassistant.utils.homeassistant_backend import HomeAssistantError
 
 
 @pytest.fixture
@@ -289,7 +291,17 @@ class TestZwavePairingCli:
 
     def test_add_node_passes_timeout_and_strategy(self, runner, fake_client):
         fake_client.set_run_events({"event": "inclusion failed"})
-        r = _invoke(runner, "zwave", "add-node", "--entry", "e1", "--strategy", "insecure", "--timeout", "30")
+        r = _invoke(
+            runner,
+            "zwave",
+            "add-node",
+            "--entry",
+            "e1",
+            "--strategy",
+            "insecure",
+            "--timeout",
+            "30",
+        )
         assert r.exit_code == 0, r.output
         assert json.loads(r.output)["result"] == "failed"
         call = fake_client.run_event_calls[-1]
@@ -332,14 +344,22 @@ class TestZwaveS2Cli:
     def test_grant(self, runner, fake_client):
         fake_client.set_ws("zwave_js/grant_security_classes", None)
         r = _invoke(
-            runner, "zwave", "s2-grant", "--entry", "e1",
-            "--security-class", "s2_authenticated", "--security-class", "s0_legacy",
+            runner,
+            "zwave",
+            "s2-grant",
+            "--entry",
+            "e1",
+            "--security-class",
+            "s2_authenticated",
+            "--security-class",
+            "s0_legacy",
         )
         assert r.exit_code == 0, r.output
         # Names are echoed the way they were granted (canonical names); ids stay ids.
         assert json.loads(r.output)["granted"] == ["S2_Authenticated", "S0_Legacy"]
         assert fake_client.ws_calls[-1]["payload"]["securityClasses"] == [
-            "S2_Authenticated", "S0_Legacy"
+            "S2_Authenticated",
+            "S0_Legacy",
         ]
 
     def test_grant_requires_a_class(self, runner, fake_client):
@@ -370,7 +390,10 @@ class TestZwaveProvisioningCli:
         fake_client.set_ws("zwave_js/provision_smart_start_node", None)
         r = _invoke(runner, "zwave", "prov-add", "--entry", "e1", "--qr", "90:00000,1")
         assert r.exit_code == 0, r.output
-        assert fake_client.ws_calls[-1]["payload"] == {"entry_id": "e1", "qr_code_string": "90:00000,1"}
+        assert fake_client.ws_calls[-1]["payload"] == {
+            "entry_id": "e1",
+            "qr_code_string": "90:00000,1",
+        }
 
     def test_prov_remove_by_node_id(self, runner, fake_client):
         fake_client.set_ws("zwave_js/unprovision_smart_start_node", None)
@@ -404,7 +427,10 @@ class TestZwaveCcAndRawConfigCli:
         fake_client.set_ws("zwave_js/refresh_node_cc_values", None)
         r = _invoke(runner, "zwave", "cc-refresh", "lock.front", "112")
         assert r.exit_code == 0, r.output
-        assert fake_client.ws_calls[-1]["payload"] == {"device_id": "dev-9", "command_class_id": 112}
+        assert fake_client.ws_calls[-1]["payload"] == {
+            "device_id": "dev-9",
+            "command_class_id": 112,
+        }
 
     def test_cc_invoke(self, runner, fake_client):
         fake_client.set_ws("zwave_js/invoke_cc_api", {"result": "ok"})
@@ -436,8 +462,16 @@ class TestZwaveCcAndRawConfigCli:
     def test_raw_config_set(self, runner, fake_client):
         fake_client.set_ws("zwave_js/set_raw_config_parameter", {"status": 255})
         r = _invoke(
-            runner, "zwave", "raw-config-set", "dev-9", "7", "255",
-            "--value-size", "1", "--value-format", "unsigned-integer",
+            runner,
+            "zwave",
+            "raw-config-set",
+            "dev-9",
+            "7",
+            "255",
+            "--value-size",
+            "1",
+            "--value-format",
+            "unsigned-integer",
         )
         assert r.exit_code == 0, r.output
         payload = fake_client.ws_calls[-1]["payload"]
@@ -473,3 +507,101 @@ class TestZwaveFirmwareCli:
         r = _invoke(runner, "zwave", "fw-abort", "dev-9", input="n\n")
         assert r.exit_code != 0 or r.exit_code == 0  # confirmation refusal is a non-zero abort
         assert not fake_client.ws_calls
+
+
+# ── live monitoring: watch-* (v1.64.0 refine pass) ──────────────────────────
+
+
+@pytest.fixture
+def sub_runner(monkeypatch, subscribing_client):
+    monkeypatch.setattr(cli_mod, "make_client", lambda ctx: subscribing_client)
+    return CliRunner()
+
+
+WATCH_NODE_CASES = [
+    ("watch-node", "zwave_js/subscribe_node_status", "device"),
+    ("watch-node-stats", "zwave_js/subscribe_node_statistics", "device"),
+    ("watch-fw", "zwave_js/subscribe_firmware_update_status", "device"),
+    ("watch-controller", "zwave_js/subscribe_controller_statistics", "entry"),
+    ("watch-routes", "zwave_js/subscribe_rebuild_routes_progress", "entry"),
+    ("watch-logs", "zwave_js/subscribe_log_updates", "entry"),
+    ("watch-s2", "zwave_js/subscribe_s2_inclusion", "entry"),
+]
+
+
+class TestZwaveWatchWiring:
+    """Each watch command routes through its WS command with the right id."""
+
+    @pytest.mark.parametrize("cmd,ws_type,kind", WATCH_NODE_CASES)
+    def test_streams_events_then_a_summary(
+        self, sub_runner, subscribing_client, cmd, ws_type, kind
+    ):
+        subscribing_client.queue_events({"event": "ping"}, {"event": "pong"})
+        ident_arg = "dev-1" if kind == "device" else "e1"
+        r = _invoke(sub_runner, "zwave", cmd, ident_arg, "--max-events", "5")
+        assert r.exit_code == 0, r.output
+        assert subscribing_client.subscribe_calls[-1][0] == ws_type
+        if kind == "device":
+            assert subscribing_client.subscribe_calls[-1][1] == {"device_id": "dev-1"}
+        else:
+            assert subscribing_client.subscribe_calls[-1][1] == {"entry_id": "e1"}
+        lines = [ln for ln in r.output.strip().splitlines() if ln.strip()]
+        assert json.loads(lines[0]) == {"event": "ping"}
+        assert json.loads(lines[1]) == {"event": "pong"}
+        # the summary is json.dumps(…, indent=2), i.e. a multi-line block
+        assert '"stopped": true' in r.output
+        assert '"max_events": 5' in r.output
+
+    @pytest.mark.parametrize("cmd,ws_type,kind", WATCH_NODE_CASES)
+    def test_defaults_bound_the_stream(self, sub_runner, cmd, ws_type, kind):
+        """Without --max-events the documented per-command default applies."""
+        ident_arg = "dev-1" if kind == "device" else "e1"
+        r = _invoke(sub_runner, "zwave", cmd, ident_arg)
+        assert r.exit_code == 0, r.output
+        m = re.search(r'"max_events": (\d+)', r.output)
+        assert m and int(m.group(1)) > 0
+
+    def test_watch_node_resolves_an_entity_id(self, sub_runner, subscribing_client):
+        subscribing_client.set_ws("config/entity_registry/get", {"device_id": "dev-7"})
+        r = _invoke(sub_runner, "zwave", "watch-node", "switch.lamp")
+        assert r.exit_code == 0, r.output
+        assert subscribing_client.subscribe_calls[-1][1] == {"device_id": "dev-7"}
+
+    def test_watch_node_unresolvable_entity_refuses_inline(self, sub_runner, subscribing_client):
+        subscribing_client.set_ws("config/entity_registry/get", {})
+        r = _invoke(sub_runner, "zwave", "watch-node", "light.orphan")
+        assert r.exit_code == 1
+        assert "not linked to a device" in r.output
+        assert "Traceback" not in r.output
+
+
+class _AbsentAtSubscribeClient:
+    """Mimics an instance whose zwave_js integration never registered — the
+    error surfaces at ws_subscribe time, the way the real client raises."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def ws_subscribe(self, msg_type, payload, on_message=None, stop_event=None, **kwargs):
+        raise HomeAssistantError("Unknown command", code="unknown_command")
+
+    ws_call = None  # a subscription path never reaches request/response reads
+
+
+@pytest.fixture
+def absent_runner(monkeypatch):
+    client = _AbsentAtSubscribeClient()
+    monkeypatch.setattr(cli_mod, "make_client", lambda ctx: client)
+    return CliRunner()
+
+
+class TestZwaveWatchAbsentCli:
+    @pytest.mark.parametrize("cmd,ws_type,kind", WATCH_NODE_CASES)
+    def test_watch_refuses_cleanly_without_a_controller(self, absent_runner, cmd, ws_type, kind):
+        ident_arg = "dev-1" if kind == "device" else "e1"
+        r = _invoke(absent_runner, "zwave", cmd, ident_arg)
+        assert r.exit_code == 1
+        out = r.output + r.stderr
+        assert "no Z-Wave controller" in out
+        assert "unknown_command" not in out
+        assert "Traceback" not in out

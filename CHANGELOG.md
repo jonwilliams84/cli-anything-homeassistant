@@ -4,6 +4,88 @@ All notable changes to `cli-anything-homeassistant` are documented here.
 
 The project versions follow semver (MAJOR.MINOR.PATCH).
 
+## [1.64.0] — 2026-12-06
+
+### Added
+
+- **`zwave watch-*` — the live-monitoring panel.** The seven
+  `zwave_js/subscribe_…` websocket commands — the surfaces Home Assistant's
+  Z-Wave configuration panel itself uses for its live views — were the last
+  unregistered part of the integration's API; v1.54 covered the reads and
+  writes, v1.63 the pairing runs, and every event-streaming command the
+  integration registers is now reachable:
+  - **Node-scoped** (device id OR entity id, resolved through the registry
+    like every other node command): `zwave watch-node` (status transitions —
+    asleep/awake/dead, interview and wake-up progress), `zwave watch-node-stats`
+    (mesh link-quality counters: commands sent/received, failed pings, RSSI)
+    and `zwave watch-fw` (OTA firmware-transfer progress, one event per step
+    — a large update makes a large stream).
+  - **Entry-scoped** (`--entry`-style config-entry id as the argument):
+    `zwave watch-controller` (the controller's statistics, streamed instead
+    of the snapshot `zwave status` reads once), `zwave watch-routes`
+    (progress while a route rebuild walks the network — pair it with
+    `zwave begin-rebuild-routes` from a second terminal), `zwave watch-logs`
+    (the zwave-js-server logger's own stream; HA stops the server-side
+    listener when the subscription ends) and `zwave watch-s2` (the
+    controller-initiated "validate dsk and enter pin" prompt, for S2 devices
+    that join on their own — answer the PIN with `zwave s2-pin` as before).
+  - **The subscription lifetime contract is the `state-stream` one**: one
+    JSON line per event on stdout, then a summary
+    (`{"stopped": true, "max_events": N}`), ending on `--max-events`
+    (per-command defaults sized to the stream's typical density; `watch-fw`
+    and the watch-logs/watch-routes default to 50). Under the CLI, core
+    functions accept an explicit `stop_event` XOR `max_events` — passing
+    neither is a client-side `ValueError` BEFORE anything reaches the wire,
+    which is what keeps a cancelled subscription from leaving an idle
+    open-ended socket behind. The absent-integration guard applies at
+    `ws_subscribe` time too: an instance with no Z-Wave controller answers
+    every watch command with the same "no Z-Wave controller" sentence as the
+    request/response commands, immediately, with `--json` output on both the
+    events and the summary.
+
+### Fixed
+
+- **`ws_subscribe` failures now carry the machine-readable error code.** The
+  backend's subscription client raised the ack-failure error without the
+  `code` attribute (the shape every other websocket failure carries), so the
+  absent-integration guards in the core modules — which branch on the code,
+  not the message — never fired on a subscription and the raw
+  `unknown_command` ack leaked through. The `str()` of the error is
+  unchanged; the code is additive, matching `_ws_run`.
+
+### Documented
+
+- README: the `zwave` group row extended with the `watch-*` surface, plus a
+  "Live monitoring" example block. HOMEASSISTANT.md: the `zwave` SOP row
+  extended with the subscription lifetime contract. tests/TEST.md: a
+  "v1.64.0 refine pass" section with the subscription test matrix.
+
+### Tests
+
+- `tests/test_zwave_js.py` (133 cases, +24) — payload shapes for every
+  subscription (device_id vs entry_id, exact WS command each wraps), entity-id
+  resolution on the node-scoped ones, blank-identifier refusals before the
+  wire, the lifetime contract (`stop_event` XOR `max_events`, max_events
+  trims the stream at the count), non-callable callback refusal, and the
+  absent-integration guard raising the explanation (not the raw code) — with
+  a passthrough check that a NON-absence code is never rewritten.
+- `tests/test_cli_zwave_wiring.py` (79 cases, +21) — every watch command
+  wired with its argument kind, streamed events as JSON lines, the summary
+  block, the documented `--max-events` defaults, entity-id resolution inline,
+  an unresolvable entity refused as ValueError (no traceback), and all seven
+  commands refusing cleanly against an absent integration.
+- `tests/test_full_e2e.py` — `TestLiveZwaveAbsent` extended with the v1.64
+  surface: every `subscribe_*` core function raises the "no Z-Wave
+  controller" explanation IMMEDIATELY on the real instance (absence is
+  answered at the ack — never an idle open-ended socket), and seven `watch-*`
+  CLI commands exit 1 with the explanation and an empty stdout.
+
+Why it matters: Z-Wave debug scripts previously had to poll —
+`zwave node` in a sleep loop — to follow a dead node's recovery or watch a
+route rebuild; the panel's live views now exist in the CLI, and the
+subscription shape (bounded `--max-events`, one JSON line per event) is the
+same agent-friendly shape every other streaming command in this harness uses.
+
 ## [1.63.0] — 2026-11-20
 
 ### Added
