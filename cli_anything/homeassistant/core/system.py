@@ -7,8 +7,14 @@ Covers `/api/`, `/api/config`, `/api/core/state`, `/api/error_log`, and
 from __future__ import annotations
 
 import re
+import threading
 from datetime import datetime, timedelta
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
+
+from cli_anything.homeassistant.core._ws_subscribe_utils import (
+    resolve_stop_event as _resolve_stop_event,
+    wrap_with_max_events as _wrap_with_max_events,
+)
 
 # Lines look like:
 #   2026-05-11 08:17:06.542 ERROR (MainThread) [homeassistant.components.mqtt.number] Invalid …
@@ -230,3 +236,58 @@ def components(client) -> list[str]:
 def system_health(client) -> Any:
     """Return system_health/info via WebSocket."""
     return client.ws_call("system_health/info")
+
+
+def subscribe_bootstrap_integrations(
+    client,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """Stream live integration-setup progress from the WS event bus.
+
+    Wraps the ``subscribe_bootstrap_integrations`` WS subscription command
+    (admin-only on HA's side): one event per dispatch, each payload a dict
+    mapping ``domain -> seconds`` for the integrations still pending setup
+    while HA is starting. An empty dict means the bootstrap queue drained —
+    every integration that was loading has either finished or failed.
+
+    This is the websocket_api surface the harness's "every registered
+    websocket command is reachable" claim missed: v1.60 checked integration-
+    scoped commands, and this generic one was still unreachable. It is the
+    scripted answer to "the dashboard has been down 3 minutes since the
+    restart — what is still setting up?", which `system integrations` cannot
+    answer because it only lists integrations that FINISHED loading.
+
+    Subscribe from a second terminal right after `system restart` and the
+    stream is the live startup timeline; subscribing well after startup
+    correctly yields nothing (setup is long over).
+
+    Parameters
+    ----------
+    client:
+        Home Assistant client instance exposing ``ws_subscribe``.
+    on_event:
+        Callable invoked with each event dict from HA (a ``{domain:
+        seconds}`` mapping of still-pending integrations).
+    stop_event:
+        :class:`threading.Event` whose set-state terminates the loop.
+        At least one of ``stop_event`` or ``max_events`` must be supplied.
+    max_events:
+        Stop automatically after this many events. Ignored when
+        ``stop_event`` is also supplied (the caller controls lifetime).
+
+    Raises
+    ------
+    ValueError
+        If neither ``stop_event`` nor ``max_events`` is provided, if
+        ``max_events`` is not > 0, or if ``on_event`` is not callable.
+    """
+    if not callable(on_event):
+        raise ValueError("on_event must be callable")
+    if max_events is not None and max_events < 1:
+        raise ValueError("max_events must be > 0 when supplied")
+    stop, owns_stop = _resolve_stop_event(stop_event, max_events)
+    wrapper = _wrap_with_max_events(on_event, stop, owns_stop, max_events)
+    client.ws_subscribe("subscribe_bootstrap_integrations", {}, on_message=wrapper, stop_event=stop)

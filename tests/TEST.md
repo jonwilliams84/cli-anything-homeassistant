@@ -1609,3 +1609,40 @@ test_full_e2e.py ...........  +8 in TestLiveZwaveAbsent (every subscribe_*
                                               no traceback)
 after .......................... 5391+ tests pass
 ```
+
+## v1.65.0 refine pass — the last unwrapped subscriptions + the cloud account writes
+
+### Surface
+
+| Command | Wire |
+|---------|------|
+| `system watch-bootstrap` | WS `subscribe_bootstrap_integrations` (admin-only upstream) |
+| `frontend watch-extra-js` | WS `frontend/subscribe_extra_js` |
+| `cloud logout` | REST `POST /api/cloud/logout` (dry-run default, confirm on `--apply`) |
+| `cloud google sync` | REST `POST /api/cloud/google_actions/sync` |
+
+Both subscriptions follow the `state-stream` lifetime contract (one JSON
+line per event, then the `{"stopped": true, "max_events": N}` summary, the
+contract validated client-side BEFORE the wire).
+
+### New tests
+
+```
+test_v165_surface_wiring.py   25 cases, new  (both subscription wrappers'
+                                              payloads + event delivery and
+                                              the lifetime contract
+                                              (no lifetime / max_events=0 /
+                                              non-callable callback refused
+                                              with no ws_subscribe call), the
+                                              cloud writes' payloads + named
+                                              errors (logout-while-logged-out,
+                                              Google sync 401/503 splits),
+                                              CLI wiring for all four
+                                              commands: JSON-line events +
+                                              summary, the --max-events
+                                              defaults, logout's dry-run /
+                                              confirmed-apply / refused-
+                                              confirmation paths, every named
+                                              error explained inline, no
+                                              traceback)
+```

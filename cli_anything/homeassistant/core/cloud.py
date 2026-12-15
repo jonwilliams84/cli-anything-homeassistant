@@ -479,6 +479,100 @@ def google_set_2fa(client, entity_id: str, *, disable_2fa: bool) -> dict:
     }
 
 
+# ───────────────────────────────────────────────────────────── account writes
+
+
+def logout(client, *, apply: bool = False) -> dict:
+    """Sign this instance out of Home Assistant Cloud. Dry-run unless `apply=True`.
+
+    `POST /api/cloud/logout` — the account-side write the harness never had:
+    `cloud remove-data` REFUSES while logged in and tells you to sign out
+    first, and until now only the UI could. This is deliberately
+    confirmation-gated in the CLI rather than `--apply`'d away: signing in
+    again is deliberately OUT of this harness (the login endpoints take an
+    account password, and a password in argv is a password in your shell
+    history), so a logout whose caller regrets it can only be undone in the
+    UI — say so before doing it.
+
+    When not signed in the endpoint is refused by HA's own cloud error
+    wrapper (HTTP 401 there, "not logged in"); that is turned into a named
+    answer here instead of a bare status, matching the READ commands above.
+    """
+    if not apply:
+        return {
+            "applied": False,
+            "would_sign_out": "the Home Assistant Cloud account on this instance",
+            "note": (
+                "Dry run. Signing out drops the cloud session, the Alexa and "
+                "Google sync and remote access until re-signed-in — and "
+                "re-signing-in is deliberately NOT in this harness (no account "
+                "password on a command line), so the undo lives only in the "
+                "UI. Re-run with --apply to commit."
+            ),
+        }
+    try:
+        client.post("cloud/logout", payload={})
+    except HomeAssistantError as exc:
+        status = getattr(exc, "status", None)
+        if status == 401:
+            raise ValueError(
+                "Cannot sign out: this instance is not logged in to Home "
+                "Assistant Cloud in the first place (`cloud status` reports "
+                "that without touching anything)."
+            ) from exc
+        raise
+    return {
+        "applied": True,
+        "signed_out": True,
+        "note": (
+            "Signed out. Remote access, Alexa and Google reporting are down "
+            "until the account is re-signed-in — in the UI."
+        ),
+    }
+
+
+def google_actions_sync(client) -> dict:
+    """Tell the Google Assistant app to re-read this instance's devices.
+
+    `POST /api/cloud/google_actions/sync` — the REST twin of the Alexa path
+    (`POST /api/cloud/...` is how HA itself writes this one; there is no
+    `cloud/google_assistant/sync` websocket command, only
+    `cloud/google_assistant/entities/get|update`, which this harness already
+    wraps). Needed after changing what is exposed to Google, exactly as
+    `cloud alexa sync` does for Alexa.
+
+    HA answers `{}` with the sync status as the HTTP response code; a
+    logged-out or disconnected instance is refused by the cloud error wrapper
+    and that becomes a named answer here.
+    """
+    try:
+        client.post("cloud/google_actions/sync", payload={})
+    except HomeAssistantError as exc:
+        status = getattr(exc, "status", None)
+        if status in (401, 403):
+            raise ValueError(
+                "Google Assistant could not sync: this instance is not "
+                "logged in to Home Assistant Cloud (HTTP "
+                f"{status}). Sign in under Settings > Home Assistant Cloud "
+                "in the UI, then re-run."
+            ) from exc
+        if status in (502, 503):
+            raise ValueError(
+                "Google Assistant could not sync: the cloud connection is "
+                f"down (HTTP {status}). `cloud status` shows `connected` — "
+                "wait for it, then re-run."
+            ) from exc
+        raise
+    return {
+        "applied": True,
+        "synced": "google_assistant",
+        "note": (
+            "Sync requested. Google re-reads the device list within a few "
+            "seconds; the Google Home app may need its usual refresh."
+        ),
+    }
+
+
 # ───────────────────────────────────────────────────────────────────── tts
 
 

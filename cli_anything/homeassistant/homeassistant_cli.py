@@ -17065,6 +17065,33 @@ def frontend_icons(ctx, category, integration):
     )
 
 
+@frontend.command("watch-extra-js")
+@click.option("--max-events", type=int, default=10, show_default=True)
+@click.pass_context
+def frontend_watch_extra_js(ctx, max_events):
+    """Stream extra-JS module changes the frontend makes live.
+
+    Wraps WS `frontend/subscribe_extra_js` — the subscription the
+    frontend's URL manager itself keeps, and the last frontend websocket
+    command this harness did not wrap. Every event is one change to the
+    dashboard's extra-module lists:
+
+        {"change_type": "added" | "removed",
+         "item": {"type": "module" | "es5", "url": ...}}
+
+    A quiet stream means the module lists did not change while you watched;
+    the subscription ACKs without an initial snapshot, so silence is normal.
+    Pair with `lovelace resources` before/after a HACS plugin install.
+
+    \b
+    ha frontend watch-extra-js --max-events 5
+    """
+    frontend_meta_core.subscribe_extra_js(
+        make_client(ctx), on_event=_print_event, max_events=max_events
+    )
+    emit(ctx, {"stopped": True, "max_events": max_events})
+
+
 # ───────────────────────────────── system integrations catalog
 
 
@@ -17108,6 +17135,34 @@ def system_integrations(ctx, kind, source, config_flow_only, iot_class, domain, 
         iot_class=iot_class,
     )
     emit(ctx, [r["domain"] for r in rows] if domains_only else rows)
+
+
+@system.command("watch-bootstrap")
+@click.option("--max-events", type=int, default=10, show_default=True)
+@click.pass_context
+def system_watch_bootstrap(ctx, max_events):
+    """Stream integrations still pending setup, live.
+
+    Wraps WS `subscribe_bootstrap_integrations` — the generic websocket_api
+    subscription the v1.60 coverage pass left out: every integration-scoped
+    command was reachable, this one was not. Each event maps
+    `domain -> seconds` for the integrations HA is STILL setting up while
+    starting; an empty dict means the bootstrap queue has drained.
+
+    This is the scripted answer to "the dashboard has been down three
+    minutes since the restart — what is still loading?", which
+    `system integrations` cannot answer (it lists only integrations that
+    FINISHED). Subscribe from a second terminal right after
+    `system restart` and the stream is the live startup timeline;
+    subscribing long after startup correctly yields nothing.
+
+    \b
+    ha system restart & ha system watch-bootstrap --max-events 20
+    """
+    system_core.subscribe_bootstrap_integrations(
+        make_client(ctx), on_event=_print_event, max_events=max_events
+    )
+    emit(ctx, {"stopped": True, "max_events": max_events})
 
 
 # ───────────────────────────────── entity display-unit conversion
@@ -18036,6 +18091,40 @@ def cloud_remove_data(ctx, apply_changes):
     emit(ctx, cloud_core.remove_data(make_client(ctx), apply=apply_changes))
 
 
+@cloud.command("logout")
+@click.option(
+    "--apply",
+    "apply",
+    is_flag=True,
+    default=False,
+    show_default=True,
+    help="Actually sign out (default is a dry run).",
+)
+@click.pass_context
+def cloud_logout(ctx, apply):
+    """Sign this instance out of Home Assistant Cloud. Dry-run unless --apply.
+
+    `POST /api/cloud/logout` — the account-side write the harness never had:
+    `cloud remove-data` REFUSES while logged in and tells you to sign out
+    first, and until now only the UI could. Confirmation-gated, and the
+    prompt says why twice: signing in AGAIN is deliberately out of this
+    harness, so the undo for a regretted logout lives only in the UI.
+
+    \b
+    ha cloud logout          # dry run: what it would do
+    ha cloud logout --apply  # sign out
+    """
+    if apply:
+        click.confirm(
+            "This signs the instance out of Home Assistant Cloud. "
+            "Re-signing-in is NOT available in this harness "
+            "(no account password on the command line). Continue?",
+            abort=True,
+            default=False,
+        )
+    emit(ctx, cloud_core.logout(make_client(ctx), apply=apply))
+
+
 @cloud.group("remote")
 def cloud_remote():
     """Remote access — the Nabu Casa public URL."""
@@ -18148,6 +18237,24 @@ def cloud_google_set_2fa(ctx, entity_id, require_pin):
         ctx,
         cloud_core.google_set_2fa(make_client(ctx), entity_id, disable_2fa=not require_pin),
     )
+
+
+@cloud_google.command("sync")
+@click.pass_context
+def cloud_google_sync(ctx):
+    """Tell the Google Assistant app to re-read this instance's devices.
+
+    `POST /api/cloud/google_actions/sync` — the REST twin of what
+    `cloud alexa sync` does for Alexa: push the exposed-entity list Google
+    already caches. HA writes this one through REST, not websocket (there is
+    no `cloud/google_assistant/sync` WS command), which is why it arrived
+    late. Needed after `expose set --assistant cloud.google_assistant` or a
+    `cloud google set-2fa`.
+
+    \b
+    ha cloud google sync --json
+    """
+    emit(ctx, cloud_core.google_actions_sync(make_client(ctx)))
 
 
 # ───────────────────────────────────────────────── thread / border routers

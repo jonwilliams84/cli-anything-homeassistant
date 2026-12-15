@@ -37,11 +37,18 @@ Public API
 * :func:`integration_descriptions`
 * :func:`list_integrations`
 * :func:`find_integration`
+* :func:`subscribe_extra_js`
 """
 
 from __future__ import annotations
 
-from typing import Any
+import threading
+from typing import Any, Callable
+
+from cli_anything.homeassistant.core._ws_subscribe_utils import (
+    resolve_stop_event as _resolve_stop_event,
+    wrap_with_max_events as _wrap_with_max_events,
+)
 
 WS_PANELS = "get_panels"
 WS_VERSION = "frontend/get_version"
@@ -306,3 +313,57 @@ def find_integration(client, domain: str) -> dict | None:
         if row["domain"] == domain:
             return row
     return None
+
+
+def subscribe_extra_js(
+    client,
+    *,
+    on_event: Callable,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+) -> None:
+    """Stream the frontend's extra-JS module changes.
+
+    Wraps the ``frontend/subscribe_extra_js`` WS subscription command: the
+    subscription the frontend's URL manager keeps, and the LAST frontend
+    websocket command this harness did not wrap. Every event reports one
+    change to the extra-module lists the dashboard loads alongside itself:
+
+        {"change_type": "added" | "removed",
+         "item": {"type": "module" | "es5", "url": ...}}
+
+    What the events MEAN in practice: ``add_resource()`-style changes land
+    here, so on a HACS-managed instance this stream is the live "a dashboard
+    plugin just changed" channel — pair it with `lovelace resources` reads
+    after an install and with `url-manager` writes on the frontend side.
+
+    The subscription ACKs immediately (unlike the reads above it sends no
+    initial snapshot); a quiet stream means no module list changed while you
+    watched, not that the command failed.
+
+    Parameters
+    ----------
+    client:
+        Home Assistant client instance exposing ``ws_subscribe``.
+    on_event:
+        Callable invoked with each change dict from HA.
+    stop_event:
+        :class:`threading.Event` whose set-state terminates the loop.
+        At least one of ``stop_event`` or ``max_events`` must be supplied.
+    max_events:
+        Stop automatically after this many events. Ignored when
+        ``stop_event`` is also supplied (the caller controls lifetime).
+
+    Raises
+    ------
+    ValueError
+        If neither ``stop_event`` nor ``max_events`` is provided, if
+        ``max_events`` is not > 0, or if ``on_event`` is not callable.
+    """
+    if not callable(on_event):
+        raise ValueError("on_event must be callable")
+    if max_events is not None and max_events < 1:
+        raise ValueError("max_events must be > 0 when supplied")
+    stop, owns_stop = _resolve_stop_event(stop_event, max_events)
+    wrapper = _wrap_with_max_events(on_event, stop, owns_stop, max_events)
+    client.ws_subscribe("frontend/subscribe_extra_js", {}, on_message=wrapper, stop_event=stop)

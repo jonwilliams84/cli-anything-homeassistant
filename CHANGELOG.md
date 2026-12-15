@@ -4,6 +4,62 @@ All notable changes to `cli-anything-homeassistant` are documented here.
 
 The project versions follow semver (MAJOR.MINOR.PATCH).
 
+## [1.65.0] — 2026-12-15
+
+### Added
+
+- **`system watch-bootstrap` — the live answer to "what is STILL setting up?"**
+  Wraps the `subscribe_bootstrap_integrations` websocket command
+  (admin-only on HA's side), the generic `websocket_api` subscription the
+  v1.60 coverage pass left out: every integration-SCOPED command was
+  reachable, this generic one was not. Each event maps
+  `domain -> seconds` for the integrations HA is still setting up while
+  starting; an empty dict means the bootstrap queue drained. This is the
+  scripted answer to "the dashboard has been down three minutes since the
+  restart — what is still loading?", which `system integrations` cannot
+  answer because it only lists integrations that FINISHED loading.
+- **`frontend watch-extra-js` — the frontend's URL-manager channel.** Wraps
+  the `frontend/subscribe_extra_js` websocket subscription — the
+  subscription the frontend's URL manager itself keeps, and the LAST
+  frontend websocket command this harness did not wrap. Every event is one
+  change (`{"change_type": "added" | "removed", "item": {…}}`) to the
+  extra-module lists a dashboard loads alongside itself; on a HACS-managed
+  instance that is the live "a dashboard plugin just changed" channel —
+  pair it with `lovelace resources` reads before/after an install. The
+  subscription ACKs without an initial snapshot: silence means no module
+  list changed, not that the command failed.
+- **`cloud logout` — the account write the harness never had.** Wraps
+  `POST /api/cloud/logout`: `cloud remove-data` REFUSES while logged in and
+  tells you to sign out first, and until now only the UI could sign out. A
+  dry run by default (`--apply` to commit, confirmation-gated only when
+  applying); signing in again is deliberately NOT in this harness (no
+  account password on a command line), so the prompt says the undo lives
+  only in the UI. Not signed in? The named answer from `cloud status`, not
+  a bare HTTP 401.
+- **`cloud google sync` — the REST twin of `cloud alexa sync`.** Wraps
+  `POST /api/cloud/google_actions/sync`: push the exposed-entity list
+  Google already caches, needed after `expose set --assistant
+  cloud.google_assistant` or `cloud google set-2fa`. HA writes this one
+  through REST, not websocket (there is no
+  `cloud/google_assistant/sync` WS command), which is why it arrived late.
+
+### Tests
+
+- `tests/test_v165_surface_wiring.py` (25 cases, new) — both subscription
+  wrappers' payloads and event streaming, the lifetime contract before the
+  wire (neither `stop_event` nor `max_events`, or a non-positive
+  `max_events`, or a non-callable callback is refused client-side with no
+  `ws_subscribe` call), the cloud writes' payloads and named errors
+  (log-out-while-logged-out as ValueError, the Google sync 401/503
+  splits), the CLI wiring for all four commands (streamed events as JSON
+  lines then the summary block, the `--max-events` defaults, logout's
+  dry-run-by-default / confirmed-apply / refused-confirmation paths) and
+  the inline explanation of every named error — no traceback.
+
+### Version
+
+- `cli_anything/homeassistant/__init__.py` and `setup.py` bump to 1.65.0.
+
 ## [1.64.0] — 2026-12-06
 
 ### Added
