@@ -21,10 +21,13 @@ import threading
 import time
 from pathlib import Path
 
+import pyotp
 import pytest
 
 from cli_anything.homeassistant.core import (
     automation as automation_core,
+    auth_login as auth_login_core,
+    auth_tokens as auth_tokens_core,
     device_class_units as device_class_units_core,
     frontend_meta as frontend_meta_core,
     state_stream as state_stream_core,
@@ -38,6 +41,7 @@ from cli_anything.homeassistant.core import (
     services as services_core,
     states as states_core,
     system as system_core,
+    user_admin as user_admin_core,
     core_config as core_config_core,
     supervisor as supervisor_core,
     template as template_core,
@@ -3548,3 +3552,202 @@ class TestLiveDynaliteAbsent:
             timeout=60,
         )
         assert "dynalite" in r.stdout
+
+
+class TestLiveUserAndMfaLifecycle:
+    """v1.66.0 surface: user deletion (`config/auth/delete`) and the
+    MFA-module setup/removal flow (`auth/setup_mfa` / `auth/depose_mfa`).
+
+    The MFA lifecycle runs against a THROWAWAY pilot user, not the owner:
+    `auth/setup_mfa` and `auth/depose_mfa` act on the connection user and
+    there is no user_id on either wire command, so a token belonging to the
+    pilot is what makes the flow act on the pilot. The owner's own MFA
+    state — and every other test in this session that logs in as the
+    owner's credentials — is never touched.
+    """
+
+    PILOT_USERNAME = "cli-mfa-pilot"
+    PILOT_PASSWORD = "pilot-test-password"
+
+    @pytest.fixture
+    def anon_client(self, hass_instance):
+        return HomeAssistantClient(url=hass_instance["url"], token=None, timeout=30)
+
+    def _run(self, hass_instance, *args, token=None):
+        env = os.environ.copy()
+        env["HASS_URL"] = hass_instance["url"]
+        env["HASS_VERIFY_SSL"] = "0"
+        if token is not None:
+            env["HASS_TOKEN"] = token
+        return subprocess.run(
+            CLI_BASE + ["--json", *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+
+    def _mfa_enabled_for(self, client):
+        """True iff `totp` shows `enabled` for the account owning this
+        connection — `auth/current_user` reports every registered module with
+        a per-user `enabled` flag. The caller must hold a connection for the
+        user whose enrolment it is asserting on."""
+        me = client.ws_call("auth/current_user")
+        for mod in me.get("mfa_modules", []):
+            if mod.get("id") == "totp":
+                return bool(mod.get("enabled"))
+        return False
+
+    def test_owner_self_delete_is_refused_with_the_named_reason(self, live_client):
+        """HA refuses the account that would carry out the deletion."""
+        me = auth_tokens_core.current_user(live_client)
+        with pytest.raises(HomeAssistantError) as excinfo:
+            user_admin_core.delete_user(live_client, user_id=me["id"])
+        assert excinfo.value.code == "no_delete_self"
+
+    def test_setup_mfa_unknown_module_names_no_module(self, hass_instance):
+        r = self._run(
+            hass_instance, "auth", "mfa", "setup", "--module", "totypo",
+            token=hass_instance["token"],
+        )
+        assert r.returncode != 0
+        assert "no_module" in r.stderr
+        assert "Traceback" not in r.stderr
+
+    def test_depose_unknown_module_id_answers_disable_failed(self, hass_instance):
+        r = self._run(
+            hass_instance, "auth", "mfa", "depose", "does-not-exist", "--yes",
+            token=hass_instance["token"],
+        )
+        assert r.returncode != 0
+        assert "disable_failed" in r.stderr
+
+    def test_depose_module_owner_never_enabled_is_a_silent_done(
+        self, hass_instance, live_client
+    ):
+        """HA answers `done` even when nothing was enabled — the documented
+        silent success. The owner must stay WITHOUT totp afterwards."""
+        me_before = auth_tokens_core.current_user(live_client)
+        enabled_before = self._mfa_enabled_for(live_client)
+        r = self._run(
+            hass_instance, "auth", "mfa", "depose", "totp", "--yes",
+            token=hass_instance["token"],
+        )
+        assert r.returncode == 0, r.stderr
+        assert json.loads(r.stdout) == "done"
+        me_after = auth_tokens_core.current_user(live_client)
+        assert me_after["id"] == me_before["id"]
+        assert self._mfa_enabled_for(live_client) == enabled_before
+
+    def test_full_enroll_depose_and_delete_workflow(
+        self, hass_instance, live_client, anon_client
+    ):
+        """Pilot user, end to end:
+
+        create user + credential → log in AS the pilot → start the totp
+        flow (secret comes back in description_placeholders) → finish it
+        with a real pyotp code → MFA shows enabled → depose → disabled →
+        delete the pilot → a second delete answers not_found.
+        """
+        created = user_admin_core.create_user(live_client, name="MFA pilot")
+        user_id = created["user"]["id"]
+        try:
+            user_admin_core.create_credential(
+                live_client,
+                user_id=user_id,
+                username=self.PILOT_USERNAME,
+                password=self.PILOT_PASSWORD,
+            )
+            pilot_login = auth_login_core.login(
+                anon_client,
+                username=self.PILOT_USERNAME,
+                password=self.PILOT_PASSWORD,
+            )
+            pilot = HomeAssistantClient(
+                url=hass_instance["url"], token=pilot_login["access_token"], timeout=30
+            )
+
+            form = user_admin_core.setup_mfa(pilot, mfa_module_id="totp")
+            assert form["type"] == "form"
+            secret = form["description_placeholders"]["code"]
+            code = pyotp.TOTP(secret).now()
+
+            done = user_admin_core.setup_mfa(
+                pilot, flow_id=form["flow_id"], user_input={"code": code}
+            )
+            assert done["type"] == "create_entry"
+            assert self._mfa_enabled_for(pilot) is True
+
+            # The CLI can do the same steps against the pilot's token.
+            r_start = self._run(
+                hass_instance, "auth", "mfa", "setup", "--module", "totp",
+                token=pilot_login["access_token"],
+            )
+            assert r_start.returncode == 0, r_start.stderr
+            form2 = json.loads(r_start.stdout)
+            assert form2["type"] == "form"
+
+            r_depose = self._run(
+                hass_instance, "auth", "mfa", "depose", "totp", "--yes",
+                token=pilot_login["access_token"],
+            )
+            assert r_depose.returncode == 0, r_depose.stderr
+            assert json.loads(r_depose.stdout) == "done"
+            assert self._mfa_enabled_for(pilot) is False
+
+            # Re-enrol via the CLI to prove the finish step works from the
+            # command line too, then clean up for the delete.
+            r_start2 = self._run(
+                hass_instance, "auth", "mfa", "setup", "--module", "totp",
+                token=pilot_login["access_token"],
+            )
+            form3 = json.loads(r_start2.stdout)
+            code3 = pyotp.TOTP(form3["description_placeholders"]["code"]).now()
+            r_finish = self._run(
+                hass_instance, "auth", "mfa", "setup",
+                "--flow-id", form3["flow_id"], "--input", f"code={code3}",
+                token=pilot_login["access_token"],
+            )
+            assert r_finish.returncode == 0, r_finish.stderr
+            assert json.loads(r_finish.stdout)["type"] == "create_entry"
+            assert self._mfa_enabled_for(pilot) is True
+
+            r_depose2 = self._run(
+                hass_instance, "auth", "mfa", "depose", "totp", "--yes",
+                token=pilot_login["access_token"],
+            )
+            assert r_depose2.returncode == 0, r_depose2.stderr
+        finally:
+            admin_client = HomeAssistantClient(
+                url=hass_instance["url"], token=hass_instance["token"], timeout=30
+            )
+            try:
+                user_admin_core.delete_user(admin_client, user_id=user_id)
+            except HomeAssistantError:
+                pass
+            with pytest.raises(HomeAssistantError) as excinfo:
+                admin_client.ws_call("config/auth/delete", {"user_id": user_id})
+            assert excinfo.value.code == "not_found"
+
+    def test_user_create_delete_roundtrip_via_cli(self, hass_instance):
+        """The user created by CLI can be retired by CLI."""
+        created = user_admin_core.create_user(
+            HomeAssistantClient(
+                url=hass_instance["url"], token=hass_instance["token"], timeout=30
+            ),
+            name="Cli delete target",
+        )
+        user_id = created["user"]["id"]
+        r_users = self._run(hass_instance, "auth", "users", token=hass_instance["token"])
+        assert r_users.returncode == 0, r_users.stderr
+        assert user_id in [u["id"] for u in json.loads(r_users.stdout)]
+        r = self._run(
+            hass_instance, "auth", "user", "delete", user_id, "--yes",
+            token=hass_instance["token"],
+        )
+        assert r.returncode == 0, r.stderr
+        with pytest.raises(HomeAssistantError) as excinfo:
+            HomeAssistantClient(
+                url=hass_instance["url"], token=hass_instance["token"], timeout=30
+            ).ws_call("config/auth/delete", {"user_id": user_id})
+        assert excinfo.value.code == "not_found"

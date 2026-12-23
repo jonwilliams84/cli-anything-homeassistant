@@ -4,6 +4,81 @@ All notable changes to `cli-anything-homeassistant` are documented here.
 
 The project versions follow semver (MAJOR.MINOR.PATCH).
 
+## [1.66.0] — 2026-12-23
+
+### Added
+
+- **`auth user delete` — the user lifecycle finally closes.** Wraps
+  `config/auth/delete`: until now `auth user` could create and mutate
+  accounts but never remove one, and this websocket command is the ONLY
+  user-deletion surface Home Assistant registers (there is no REST
+  equivalent), so an account created by CLI could be retired only through
+  the UI. Admin-only and irreversible — every credential, session and
+  token of that user goes with it and HA does not ask twice, so the
+  confirmation gate is in the CLI. Deleting your own id answers HA's named
+  `no_delete_self` (the deletion would be carried out by the user it
+  removes); the wrapper says so and points at logging in as another admin,
+  and an unknown id is named `not_found` with the pointer to `auth users`.
+
+- **`auth mfa setup` / `auth mfa depose` — MFA modules as script.** Wraps
+  `auth/setup_mfa` / `auth/depose_mfa` from `components/auth`'
+  `mfa_setup_flow`. This is NOT the login second factor
+  (`auth login --mfa-code` already does that) — it is SETUP and REMOVAL of
+  a multi-factor module on an account:
+  - `auth mfa setup --module totp` starts HA's one-call data-entry flow and
+    the result carries the generated secret (in
+    `description_placeholders.code`) plus `flow_id`; **the secret is in the
+    output**, so enrolment is fully scriptable end to end — compute the
+    6-digit code from it and finish with
+    `auth mfa setup --flow-id <id> --input code=NNNNNN` (`--input
+    NAME=VALUE`, repeatable). `create_entry` means the module is ON, and
+    after that `auth login` against that account needs `--mfa-code`.
+  - `auth mfa depose <module>` removes the module from the caller's OWN
+    account: the wire command takes no user_id — HA disables it for the
+    connection user — and this CLI deliberately takes no passwords beyond
+    `auth login`, so there is no "depose someone else's". HA answers
+    `done` even when the module was never enabled for you (the depose only
+    saves when a key was actually popped), so a silent success is not proof
+    anything happened — the wrapper says to verify with
+    `auth me`/`auth users`, and a module id HA does not know answers
+    `disable_failed`.
+
+### Tests
+
+- `tests/test_user_admin.py` (+28, core + wiring) — payloads for all three
+  wire commands (including the Exclusive exclusivity: module and flow_id
+  can never travel together, neither can be omitted, `user_input` only
+  ever travels with `flow_id`), the named-error translations
+  (`no_delete_self` → the remedy; `not_found` → `auth users`;
+  `no_module`; `disable_failed`), pass-through of other codes, and the CLI
+  wiring (options reach the core functions, confirmation gates reject
+  before any wire call, `--input` NAME=VALUE parsing including a value
+  containing `=`, and a registration check that the three commands are
+  attached — a group defined and never attached looks fine in source and
+  does not exist).
+- `tests/test_full_e2e.py` (+6, against a real booted HA) — owner
+  self-delete is refused with the named reason; unknown module names
+  `no_module`, unknown module id answers `disable_failed`; depose of a
+  module the owner never enabled is silent-success WITH the MFA state
+  unchanged; and the full lifecycle: a throwaway pilot user is created,
+  enrolled into real TOTP completion (secret from the flow output → pyotp
+  code → `create_entry` → `enabled: true` in `auth/current_user`), deposed
+  via the CLI (`enabled: false`), re-enrolled, and finally deleted — the
+  way the MFA flow acts on the CONNECTION user was proven with a token
+  belonging to the pilot, never the owner's.
+
+### Why this one
+
+A re-enumeration of HA 2026.x websocket commands against everything this
+harness sends left exactly this account-security seam unwrapped: the
+remaining candidates were either duplicates of REST the harness already
+wraps (`get_states`, `get_services`, `fire_event`) or integration-specific
+(`notify/html5/appkey`, `webhook/handle`). `config/auth/delete` and the
+`auth/*_mfa` pair are core, they complete a surface (`auth user`) the
+harness already owns, and together they turned out to be fully scriptable —
+the enrolment secret comes back in the flow result, which made a real
+enrol→depose→delete E2E possible rather than an error-path-only test.
+
 ## [1.65.0] — 2026-12-15
 
 ### Added
