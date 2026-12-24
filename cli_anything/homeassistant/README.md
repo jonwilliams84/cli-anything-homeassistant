@@ -193,6 +193,14 @@ cli-anything-homeassistant auth tokens delete <token-id> --yes
 cli-anything-homeassistant auth user create "House Guest" \
   --group system-users --local-only
 
+# Delete another user (admin-only, irreversible)
+cli-anything-homeassistant auth user delete <user-id> --yes
+
+# Set up or remove TOTP on your own account (setup output contains the secret)
+cli-anything-homeassistant --json auth mfa setup --module totp
+cli-anything-homeassistant --json auth mfa setup --flow-id <id> --input code=123456
+cli-anything-homeassistant auth mfa depose totp --yes
+
 # Tag automations by purpose
 cli-anything-homeassistant category create automation Alerts --icon mdi:alert
 cli-anything-homeassistant --json category by-name automation
