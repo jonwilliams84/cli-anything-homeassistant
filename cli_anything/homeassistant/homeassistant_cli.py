@@ -10730,6 +10730,130 @@ def auth_user_rename_login(ctx, user_id, username):
     )
 
 
+@auth_user.command("delete")
+@click.argument("user_id")
+@click.confirmation_option(
+    prompt=(
+        "Permanently delete this user? Every credential, session and token "
+        "of theirs goes with it, and Home Assistant does not ask again."
+    )
+)
+@click.pass_context
+def auth_user_delete(ctx, user_id):
+    """Delete ANOTHER user. Admin-only; IRREVERSIBLE.
+
+    Home Assistant refuses the account that would carry out the deletion —
+    deleting your own id answers `no_delete_self`, so log in as another
+    admin first. The created-with-CLI agent account from `user create` can
+    finally be retired with this.
+    """
+    emit(
+        ctx,
+        user_admin_core.delete_user(
+            make_client(ctx),
+            user_id=user_id,
+        ),
+    )
+
+
+# ──────────────────────────────────────────────────── auth: mfa-module lifecycle
+#
+# NOT the login second factor (`auth login --mfa-code` already does that):
+# this turns SETUP/REMOVAL of a multi-factor module on the active account
+# into script. The setup is a one-call websocket data-entry flow.
+
+
+@auth.group("mfa")
+def auth_mfa():
+    """Set up or remove multi-factor auth modules on YOUR account.
+
+    `setup` drives HA's `auth/setup_mfa` one-call flow — start it with
+    `--module totp` (the result carries the secret), continue it with
+    `--flow-id` + `--input code=...`. `depose` removes a module via
+    `auth/depose_mfa`. Both act on the user whose token you are using;
+    there is no user_id on either wire command.
+    """
+
+
+@auth_mfa.command("setup")
+@click.option(
+    "--module",
+    "mfa_module_id",
+    default=None,
+    help="Start a setup flow for this module id (the stock one is `totp`).",
+)
+@click.option(
+    "--flow-id",
+    default=None,
+    help="Continue a flow started earlier by --module. Takes --input.",
+)
+@click.option(
+    "--input",
+    "user_input",
+    multiple=True,
+    metavar="NAME=VALUE",
+    help="A field for the flow step. Repeatable (totp wants `--input code=NNNNNN`).",
+)
+@click.pass_context
+def auth_mfa_setup(ctx, mfa_module_id, flow_id, user_input):
+    """Start or continue an MFA-module setup flow (auth/setup_mfa).
+
+    START:  auth mfa setup --module totp
+            → a form: `flow_id`, and the totp secret in
+              description_placeholders.code.
+
+    FINISH: auth mfa setup --flow-id <id> --input code=<6 digits>
+            computed against that secret; `type: create_entry` means the
+            module is ON — after that, `auth login` against the account
+            needs `--mfa-code`.
+    """
+    step_data: dict | None = None
+    if user_input:
+        step_data = {}
+        for item in user_input:
+            if "=" not in item:
+                raise click.BadParameter(f"--input must be NAME=VALUE, got {item!r}")
+            name, value = item.split("=", 1)
+            step_data[name] = value
+    if mfa_module_id is None and flow_id is None:
+        _abort("pass --module to start a setup flow, or --flow-id (with --input) to continue one")
+    if step_data is not None and flow_id is None:
+        _abort("--input continues a flow — pass --flow-id, not --module")
+    emit(
+        ctx,
+        user_admin_core.setup_mfa(
+            make_client(ctx),
+            mfa_module_id=mfa_module_id,
+            flow_id=flow_id,
+            user_input=step_data,
+        ),
+    )
+
+
+@auth_mfa.command("depose")
+@click.argument("mfa_module_id")
+@click.confirmation_option(
+    prompt="Remove this MFA module from YOUR account? Logins stop asking for a second factor immediately."
+)
+@click.pass_context
+def auth_mfa_depose(ctx, mfa_module_id):
+    """Remove an MFA module from the ACTIVE user (auth/depose_mfa).
+
+    Acts on the caller's own account — the wire command takes no user_id,
+    and deposing someone else's module needs THEIR credentials, which this
+    CLI does not take. HA answers `done` even if the module was never
+    enabled for you, so verify with `auth me` / `auth users` when it
+    matters.
+    """
+    emit(
+        ctx,
+        user_admin_core.depose_mfa(
+            make_client(ctx),
+            mfa_module_id=mfa_module_id,
+        ),
+    )
+
+
 # ────────────────────────────────────────── auth: getting a token in the first place
 #
 # Everything above needs a token already. These wrap the endpoints Home

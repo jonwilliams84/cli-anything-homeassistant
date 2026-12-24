@@ -251,6 +251,24 @@ Other gotchas, all measured against 2025.1.4:
 - The user step happens **once per instance**, ever. Add more accounts with
   `auth user create`.
 
+### Deleting users and managing MFA (v1.66+)
+
+```bash
+# Admin-only and IRREVERSIBLE: every token of that user goes with it. HA refuses
+# your own id (`no_delete_self`). Ids come from `auth users`.
+cli-anything-homeassistant --json auth user delete <user-id> --yes
+
+# Enrol TOTP on the account whose token you are using (there is no user_id).
+cli-anything-homeassistant --json auth mfa setup --module totp
+# → {"type":"form","flow_id":"...","description_placeholders":{"code":"<SECRET>"}}
+#   The output contains the enrolment secret: treat it like a password.
+cli-anything-homeassistant --json auth mfa setup --flow-id <id> --input code=123456
+# → type "create_entry" means it is on; `auth login` then needs --mfa-code.
+
+# Remove it. HA answers "done" even if it was never enabled, so check `auth me`.
+cli-anything-homeassistant --json auth mfa depose totp --yes
+```
+
 ### Bootstrapping a token from a username and password (v1.52+)
 
 Every other command needs a token. These do not — they wrap the endpoints Home
