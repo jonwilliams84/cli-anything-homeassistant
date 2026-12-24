@@ -26,6 +26,9 @@ setup(
         "test": [
             "pytest>=7.0",
             "homeassistant",
+            # The MFA e2e test generates real TOTP codes; HA does not
+            # depend on pyotp itself.
+            "pyotp",
         ],
     },
     entry_points={
