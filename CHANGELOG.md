@@ -4,6 +4,24 @@ All notable changes to `cli-anything-homeassistant` are documented here.
 
 The project versions follow semver (MAJOR.MINOR.PATCH).
 
+## [1.66.1] — 2026-12-25
+
+### Fixed
+
+- **Security Scan "Tests + Coverage" job failed to collect the suite with
+  `ModuleNotFoundError: No module named 'pyotp'`.** The workflow's install
+  step ran `pip install -e ".[dev]"`, but setup.py only ever declared a
+  `test` extra — pip silently ignores an unknown extra, so the step installed
+  nothing beyond the runtime dependencies and the MFA e2e tests'
+  module-level `import pyotp` killed collection. The previous attempt added
+  pyotp to the `test` extra, which was correct but unreachable from this
+  job. The install step now uses `pip install -e ".[test]"`, the same extra
+  the blocking `ci.yml` Tests job (and the documented
+  `pip install -e '.[test]'` incantation) already uses, so every dependency
+  the suite declares — pytest, homeassistant, pyotp — is actually installed.
+  Matters because a main-branch scan that cannot even import the tests
+  produces no coverage and no confidence.
+
 ## [1.66.0] — 2026-12-23
 
 ### Added

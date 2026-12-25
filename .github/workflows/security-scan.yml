@@ -26,7 +26,12 @@ jobs:
           # ruff is needed by tests/test_collections_abc_regression.py, which shells
           # out to it to prove the UP035/I001 findings are genuinely fixed rather
           # than suppressed. Without it here those tests can only skip.
-          pip install -e ".[dev]" pytest pytest-cov ruff
+          # Install the `test` extra, NOT a `dev` extra: setup.py only declares
+          # `test`, and pip silently ignores an unknown extra, so `.[dev]`
+          # installed nothing beyond the runtime deps and the MFA e2e tests'
+          # module-level `import pyotp` (declared in the `test` extra) made the
+          # whole suite fail to collect with ModuleNotFoundError: pyotp.
+          pip install -e ".[test]" pytest pytest-cov ruff
           if [ -d tests ]; then
             python3 -m pytest tests/ -q --cov=cli_anything --cov-report=term-missing --cov-report=xml
           elif [ -d cli_anything ]; then
